@@ -197,8 +197,8 @@ func _ready() -> void:
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hb.add_child(spacer)
-	idle_btn = _button("Ledige: 0", func() -> void: main.select_idle())
-	idle_btn.custom_minimum_size = Vector2(150, 52)
+	idle_btn = _button("Ledig arbeider: 0", func() -> void: main.select_idle())
+	idle_btn.custom_minimum_size = Vector2(210, 52)
 	hb.add_child(idle_btn)
 	army_btn = _button("Hær: 0", func() -> void: main.select_army())
 	army_btn.custom_minimum_size = Vector2(130, 52)
@@ -445,7 +445,7 @@ func _process(delta: float) -> void:
 	age_label.text = Defs.AGES[me.age]
 	pop_label.add_theme_color_override("font_color", Color(1, 0.5, 0.4) if me.pop() >= me.pop_cap() else Color(1.0, 0.92, 0.75))
 	var idle := main.idle_workers().size()
-	idle_btn.text = "Ledige: %d" % idle
+	idle_btn.text = "Ledig arbeider: %d" % idle
 	idle_btn.disabled = idle == 0
 	var army := me.military().size()
 	army_btn.text = "Hær: %d" % army

@@ -502,12 +502,32 @@ func idle_workers() -> Array[Unit]:
 	return out
 
 
+var _idle_i := 0
+var _idle_tap_t := -10.0
+
+
+## «Ledige»-knappen: hvert trykk velger neste ledige arbeider og flytter kameraet dit.
+## Dobbelttrykk på knappen velger alle ledige arbeidere.
 func select_idle() -> void:
 	var idle := idle_workers()
 	if idle.is_empty():
 		return
-	_set_selection(idle)
-	look_at_world(idle[0].position)
+	if _clock - _idle_tap_t < DOUBLE_TAP:
+		_idle_tap_t = -10.0
+		_set_selection(idle)
+		look_at_world(idle[0].position)
+		return
+	_idle_tap_t = _clock
+	# Sorter etter avstand fra rådhuset, så rekkefølgen er stabil mellom trykkene
+	var home := me.town().center() if me.town() != null else Vector2.ZERO
+	idle.sort_custom(func(a: Unit, b: Unit) -> bool: return a.position.distance_squared_to(home) < b.position.distance_squared_to(home))
+	_idle_i = _idle_i % idle.size()
+	if selected.size() == 1 and selected[0] == idle[_idle_i]:
+		_idle_i = (_idle_i + 1) % idle.size()
+	var w := idle[_idle_i]
+	_idle_i += 1
+	_set_selection([w] as Array[Unit])
+	look_at_world(w.position)
 
 
 func select_army() -> void:

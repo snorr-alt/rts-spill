@@ -327,6 +327,29 @@ func _part_a() -> bool:
 	_finish(site)
 	print("5e ok: trykk på egen bygning velger den, byggeplass gir jobb, dobbelttrykk velger")
 
+	# 5f: knappen for ledige arbeidere – ett trykk = én arbeider, neste trykk = neste, dobbelttrykk = alle
+	var idlers: Array[Unit] = [me.units[3], me.units[4]]
+	for u in idlers:
+		u.cmd_stop()
+	main.select_idle()
+	if main.selected.size() != 1 or not main.selected[0].is_idle():
+		_fail("knappen valgte ikke én ledig arbeider")
+		return false
+	var first_idle: Unit = main.selected[0]
+	await _wait(1.0)
+	main.select_idle()
+	if main.selected.size() != 1 or main.selected[0] == first_idle:
+		_fail("andre trykk valgte ikke neste ledige arbeider")
+		return false
+	main.select_idle()
+	if main.selected.size() != main.idle_workers().size():
+		_fail("dobbelttrykk valgte ikke alle ledige (%d av %d)" % [main.selected.size(), main.idle_workers().size()])
+		return false
+	for u in idlers:
+		(u as Worker).cmd_auto_gather("wood")
+	main.clear_selection()
+	print("5f ok: ledig arbeider – én om gangen, dobbelttrykk velger alle")
+
 	# 6
 	var bspot := _spot(3, tc.cell + Vector2i(4, 0))
 	var bk := main.place_building(me, "barracks", bspot, [me.units[3], me.units[4]])

@@ -88,7 +88,8 @@ Fienden forsker økonomi, smie og enhetsoppgraderinger når den har nok folk ell
 | Trene / forske | Trykk på bygningen, så på enheten eller føydaltid. **Avbryt** gir pengene tilbake. | Samme |
 | Samlingspunkt | Velg en bygning som trener, trykk på kartet | Samme |
 | Dyrke gård | Velg arbeider, trykk på gården | Samme |
-| Ledige arbeidere / hele hæren | **Ledige** og **Hær** øverst | Samme |
+| Ledige arbeidere | **Ledig arbeider** øverst: hvert trykk velger neste ledige arbeider og viser den, dobbelttrykk velger alle | Samme |
+| Hele hæren | **Hær** øverst | Samme |
 | Pause | **II** øverst eller tilbakeknappen | Esc |
 
 ## Planen videre
