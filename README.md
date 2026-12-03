@@ -25,7 +25,7 @@ Du (blå) mot datamaskinen (rød) på et kart på 96 × 64 ruter. Kartet er spei
 | Sagbruk | 100 tre | 600 | 20 s | – | leveringsplass for tre |
 | Gruveleir | 100 tre | 600 | 20 s | – | leveringsplass for gull og stein |
 | Mølle | 100 tre | 600 | 20 s | – | leveringsplass for mat |
-| Gård | 60 tre | 300 | 10 s | mølle | 250 mat, én bonde; kan gås over, forsvinner når den er tom |
+| Gård | 60 tre | 300 | 10 s | mølle | 250 mat, én bonde; kan gås over. Når den er tom, må den sås på nytt (15 s) før den gir mat igjen |
 | Brakker | 175 tre | 1200 | 35 s | – | sverdmann, spydmann |
 | Skytebane | 175 tre | 1200 | 35 s | føydaltid, brakker | bueskytter |
 | Stall | 175 tre | 1200 | 35 s | føydaltid, brakker | speider, ridder |

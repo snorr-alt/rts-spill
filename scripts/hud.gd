@@ -494,7 +494,11 @@ func _update_bottom() -> void:
 			_set_buttons([["Fjern valg", main.clear_selection, true]])
 			return
 		if b.type == "farm":
-			text = "Gård\n%d mat igjen – %s" % [b.food, "dyrkes" if b.farmer != null and is_instance_valid(b.farmer) else "ledig"]
+			var worked: bool = b.farmer != null and is_instance_valid(b.farmer)
+			if b.needs_sowing():
+				text = "Gård (tom)\n%s – %d %% sådd" % ["sås nå" if worked else "må sås på nytt", int(b.sow_progress * 100)]
+			else:
+				text = "Gård\n%d mat igjen – %s" % [b.food, "dyrkes" if worked else "ledig"]
 		elif not b.def.get("drop", []).is_empty() and b.type != "town":
 			var names: PackedStringArray = []
 			for k: String in b.def.drop:
@@ -550,7 +554,9 @@ func _selection_text(sel: Array[Unit]) -> String:
 		if u is Worker:
 			var w := u as Worker
 			var what := "ledig"
-			if w.is_gathering():
+			if w.is_sowing():
+				what = "sår gården"
+			elif w.is_gathering():
 				what = "samler " + Defs.RES_NAMES[w.kind].to_lower()
 			elif w.is_building():
 				what = "bygger"

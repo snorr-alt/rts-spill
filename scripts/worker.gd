@@ -3,7 +3,8 @@ extends Unit
 ## Landsbyarbeider. Kan samle tre, mat (bær og gårder), gull og stein, bære det til nærmeste
 ## leveringsplass (rådhus, sagbruk, gruveleir, mølle), bygge og angripe. Bærer bare én
 ## ressurstype om gangen. Når en ressurs er tom, finner den selv nærmeste av samme type.
-## Mat hentes helst fra en ledig gård i nærheten, ellers fra bærbusker.
+## Mat hentes helst fra en ledig gård i nærheten, ellers fra bærbusker. En tom gård må
+## sås på nytt (tar tid) før den kan høstes igjen.
 
 const CAPACITY := 10
 ## Sekunder per enhet for hver ressurstype
@@ -46,8 +47,12 @@ func _release_farm() -> void:
 
 
 func _farm_ok() -> bool:
-	return farm != null and is_instance_valid(farm) and not farm.dead and farm.complete and farm.food > 0 \
+	return farm != null and is_instance_valid(farm) and not farm.dead and farm.complete \
 		and (farm.farmer == null or farm.farmer == self)
+
+
+func is_sowing() -> bool:
+	return state == S.GATHER and farm != null and is_instance_valid(farm) and farm.needs_sowing()
 
 
 func cmd_farm(b: Building) -> void:
@@ -183,7 +188,7 @@ func _free_farm() -> Building:
 	var best: Building = null
 	var best_d := (14.0 * GameMap.TILE) ** 2
 	for b in player.buildings:
-		if b.type == "farm" and b.complete and not b.dead and b.food > 0 and (b.farmer == null or b.farmer == self):
+		if b.type == "farm" and b.complete and not b.dead and (b.farmer == null or b.farmer == self):
 			var d := position.distance_squared_to(b.center())
 			if d < best_d:
 				best_d = d
@@ -265,6 +270,11 @@ func _gather(delta: float) -> void:
 		return
 	var spot := farm.center() + Vector2(sin(_anim * 0.7) * 14.0, 6.0) if farm != null else map.center_of(target)
 	facing = (spot - position).normalized() if spot.distance_to(position) > 1.0 else facing
+	# Tom gård: så den på nytt før det kan høstes igjen. Lasten beholdes imens.
+	if farm != null and farm.needs_sowing():
+		farm.sow(delta)
+		_gather_t = 0.0
+		return
 	_gather_t += delta * player.gather_mult
 	if _gather_t < RATE[kind]:
 		return
@@ -313,6 +323,14 @@ func _draw_body(o: Vector2) -> void:
 	# Verktøyet svinger: øks for tre, hakke for gull og stein, hånd for bær, hammer for bygging
 	var dir := facing
 	var hand := o + Vector2(0, -2)
+	if is_sowing():
+		# Strør frø: armen svinger, og små korn faller
+		var arm := hand + dir.rotated(sin(_anim * 5.0) * 1.2) * 8.0
+		draw_line(hand, arm, Color(0.93, 0.78, 0.62), 2.5)
+		for k in 3:
+			var t := fposmod(_anim * 1.5 + k * 0.33, 1.0)
+			draw_circle(arm + Vector2((k - 1) * 3.0, t * 8.0), 1.2, Color(0.85, 0.75, 0.35, 1.0 - t))
+		return
 	if state == S.GATHER and kind == "food":
 		var reach := hand + dir * (6.0 + 3.0 * absf(sin(_anim * 6.0)))
 		draw_line(hand, reach, Color(0.93, 0.78, 0.62), 2.5)

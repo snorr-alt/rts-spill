@@ -21,9 +21,10 @@ var selected := false
 var dead := false
 ## Samlingspunkt for nye enheter (Vector2.INF = ingen)
 var rally := Vector2.INF
-## Gården: mat igjen og arbeideren som jobber der
+## Gården: mat igjen, arbeideren som jobber der, og hvor langt den har kommet med å så på nytt
 var food := 0
 var farmer: Node2D = null
+var sow_progress := 0.0  # 0–1 mens en tom gård sås på nytt
 ## Hvor mye som er levert her (leveringsplasser)
 var received := 0
 
@@ -114,14 +115,31 @@ func build(delta: float) -> bool:
 	return false
 
 
-## Gården gir én mat. Er den tom, forsvinner den (som i Age of Empires).
+## Gården gir én mat. Når den er tom, blir den liggende brakk til noen sår den på nytt.
 func take_food() -> int:
 	if food <= 0 or dead:
 		return 0
 	food -= 1
 	if food <= 0:
-		die()
+		sow_progress = 0.0
+		_redraw_t = 0.0
 	return 1
+
+
+func needs_sowing() -> bool:
+	return type == "farm" and complete and food <= 0
+
+
+## En arbeider sår i `delta` sekunder. Gir true når gården er sådd og kan høstes igjen.
+func sow(delta: float) -> bool:
+	if not needs_sowing():
+		return false
+	sow_progress = minf(1.0, sow_progress + delta / def.sow_time)
+	if sow_progress >= 1.0:
+		food = def.food
+		sow_progress = 0.0
+		return true
+	return false
 
 
 ## Hvorfor en enhet eller forskning ikke kan settes i kø ("" hvis den kan)
@@ -279,8 +297,8 @@ func _draw() -> void:
 		var f := hp / max_hp
 		draw_rect(Rect2(1, y + 1, (s - 2) * f, 4), Color(0.3, 0.9, 0.3).lerp(Color(0.95, 0.2, 0.15), 1.0 - f))
 		y += 8.0
-	if not complete or not queue.is_empty():
-		var p := progress if not complete else train_progress()
+	if not complete or not queue.is_empty() or needs_sowing():
+		var p := progress if not complete else (sow_progress if needs_sowing() else train_progress())
 		draw_rect(Rect2(0, y, s, 6), Color(0, 0, 0, 0.6))
 		draw_rect(Rect2(1, y + 1, (s - 2) * p, 4), Color(0.4, 0.8, 1.0))
 	if selected and rally != Vector2.INF:
@@ -371,6 +389,16 @@ func _draw_mill(s: float, col: Color) -> void:
 
 func _draw_farm(s: float, col: Color) -> void:
 	draw_rect(Rect2(1, 1, s - 2, s - 2), Color(0.45, 0.32, 0.18))
+	if food <= 0:
+		# Brakk: bare pløyde furer, og små grønne spirer etter hvert som den sås
+		for k in 6:
+			var y := 6.0 + k * (s - 10) / 6.0
+			draw_line(Vector2(5, y), Vector2(s - 5, y), Color(0.35, 0.24, 0.12), 2.0)
+			var n := int(sow_progress * 8.0)
+			for j in n:
+				draw_circle(Vector2(8 + j * (s - 16) / 7.0, y + 3), 1.6, Color(0.45, 0.70, 0.25))
+		draw_rect(Rect2(1, 1, s - 2, s - 2), col.darkened(0.3), false, 1.5)
+		return
 	var f := float(food) / float(def.food)
 	var crop := Color(0.85, 0.75, 0.30).lerp(Color(0.40, 0.62, 0.22), f)
 	for k in 6:

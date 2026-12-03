@@ -63,7 +63,7 @@ const BUILDINGS := {
 	"mill": {"name": "Mølle", "size": 2, "hp": 600, "cost": {"wood": 100}, "time": 20.0, "pop": 0, "age": 0,
 		"trains": [], "drop": ["food"]},
 	"farm": {"name": "Gård", "size": 2, "hp": 300, "cost": {"wood": 60}, "time": 10.0, "pop": 0, "age": 0,
-		"trains": [], "walkable": true, "food": 250, "requires": ["mill"]},
+		"trains": [], "walkable": true, "food": 250, "sow_time": 15.0, "requires": ["mill"]},
 	"barracks": {"name": "Brakker", "size": 3, "hp": 1200, "cost": {"wood": 175}, "time": 35.0, "pop": 0, "age": 0,
 		"trains": ["sword", "spear"]},
 	"range": {"name": "Skytebane", "size": 3, "hp": 1200, "cost": {"wood": 175}, "time": 35.0, "pop": 0, "age": 1,

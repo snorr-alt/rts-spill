@@ -8,8 +8,8 @@ extends Node
 ##  4. folketallet stopper på 5 til det finnes hus
 ##  5. bygge hus via byggemenyen (plasser + bekreft) – folketallet går til 10
 ##  5b. sagbruk ved skogen: veden leveres der i stedet for i rådhuset
-##  5c. mølle og gård: arbeideren som bygger gården, dyrker den; tom gård forsvinner, og bonden
-##      finner en ny gård selv
+##  5c. mølle og gård: arbeideren som bygger gården, dyrker den; tom gård blir liggende,
+##      bonden bruker tid på å så den på nytt, og så høstes den igjen
 ##  5d. samlingspunkt: ny arbeider fra rådhuset går rett til ressursen punktet står på
 ##  6. bygge brakker; skytebane, stall, tårn og spydmann er låst i mørketiden
 ##  6b. føydaltid i rådhuset (krever to av sagbruk/gruveleir/mølle/brakker), så låses alt opp
@@ -229,25 +229,34 @@ func _part_a() -> bool:
 	if not await _wait_until(func() -> bool: return farmer.farm == farm and farmer.state == Unit.S.GATHER, 60.0):
 		_fail("byggeren begynte ikke å dyrke gården")
 		return false
-	# Den andre gården legges like ved, så bonden har kort vei (gårder lenger unna enn 14 ruter teller ikke)
-	var farm2 := main.place_building(me, "farm", _spot(2, fspot), [])
-	if farm2 == null or farm2.center().distance_to(farm.center()) > 10.0 * GameMap.TILE:
-		_fail("fant ikke plass til gård nummer to")
-		return false
-	_finish(farm2)
 	var food0: int = me.res.food
 	if not await _wait_until(func() -> bool: return me.res.food >= food0 + 10, 40.0):
 		_fail("maten fra gården kom ikke hjem")
 		return false
+	# Tom gård blir liggende og må sås på nytt; bonden blir og sår
 	farm.food = 2
-	var farm_ref: WeakRef = weakref(farm)
-	if not await _wait_until(func() -> bool: return farm_ref.get_ref() == null, 30.0):
-		_fail("tom gård forsvant ikke")
+	if not await _wait_until(func() -> bool: return farm.needs_sowing(), 20.0):
+		_fail("gården ble aldri tom")
 		return false
-	if not await _wait_until(func() -> bool: return farmer.farm == farm2, 10.0):
-		_fail("bonden fant ikke den andre gården")
+	if not is_instance_valid(farm) or farm.dead:
+		_fail("tom gård forsvant")
 		return false
-	print("5c ok: gård dyrkes, tom gård forsvinner, bonden finner ny")
+	await _wait(1.0)
+	if farmer.farm != farm or not farmer.is_sowing():
+		_fail("bonden sår ikke den tomme gården (tilstand %d)" % farmer.state)
+		return false
+	var sow_start := main.game_time
+	if not await _wait_until(func() -> bool: return farm.food == Defs.BUILDINGS.farm.food, 30.0):
+		_fail("gården ble ikke sådd ferdig (%d %%)" % int(farm.sow_progress * 100))
+		return false
+	var sow_used := main.game_time - sow_start + 1.0
+	if sow_used < Defs.BUILDINGS.farm.sow_time * 0.8:
+		_fail("såingen gikk for fort (%.1f s)" % sow_used)
+		return false
+	if not await _wait_until(func() -> bool: return farm.food < Defs.BUILDINGS.farm.food, 10.0):
+		_fail("bonden begynte ikke å høste igjen etter såingen")
+		return false
+	print("5c ok: gård dyrkes, tom gård blir sådd på nytt (%.0f s) og høstes igjen" % sow_used)
 
 	# 5d
 	me.res.food += 200
