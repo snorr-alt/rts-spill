@@ -75,7 +75,7 @@ func _finish(b: Building) -> void:
 
 
 func _spot(size: int, near: Vector2i) -> Vector2i:
-	for r in range(3, 14):
+	for r in range(3, 26):
 		for y in range(-r, r + 1):
 			for x in range(-r, r + 1):
 				var c := near + Vector2i(x, y)
@@ -302,6 +302,30 @@ func _part_a() -> bool:
 		return false
 	tc.rally = Vector2.INF
 	print("5d ok: samlingspunkt")
+
+	# 5e: trykk på egen bygning med en arbeider valgt
+	var tw := me.units[2] as Worker
+	tw.carry = 0
+	main._set_selection([tw] as Array[Unit])
+	main.tap_world(tc.center())
+	if main.selected_building != tc or not main.selected.is_empty():
+		_fail("trykk på rådhuset med en arbeider valgt valgte ikke rådhuset")
+		return false
+	var site := main.place_building(me, "house", _spot(2, tc.cell + Vector2i(-6, -6)), [])
+	main._set_selection([tw] as Array[Unit])
+	main.tap_world(site.center())
+	if tw.target_building != site or main.selected_building == site:
+		_fail("trykk på byggeplassen skulle sende arbeideren for å bygge")
+		return false
+	main._set_selection([tw] as Array[Unit])
+	main.tap_world(site.center())
+	main.tap_world(site.center())
+	if main.selected_building != site:
+		_fail("dobbelttrykk på byggeplassen valgte den ikke")
+		return false
+	main.clear_selection()
+	_finish(site)
+	print("5e ok: trykk på egen bygning velger den, byggeplass gir jobb, dobbelttrykk velger")
 
 	# 6
 	var bspot := _spot(3, tc.cell + Vector2i(4, 0))

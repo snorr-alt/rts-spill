@@ -78,8 +78,8 @@ Fienden forsker økonomi, smie og enhetsoppgraderinger når den har nok folk ell
 ## Styring
 | Handling | Berøring | PC |
 |---|---|---|
-| Velg | Trykk | Venstreklikk |
-| Gi ordre (gå, samle, bygge, levere, angripe) | Trykk på bakken, en ressurs, en byggeplass, rådhuset eller en fiende når noe er valgt | Venstre- eller høyreklikk |
+| Velg | Trykk. En egen bygning velges også når du har enheter valgt (dobbelttrykk velger den alltid) | Venstreklikk |
+| Gi ordre (gå, samle, bygge, levere, angripe) | Trykk på bakken, en ressurs, en byggeplass, en gård, en leveringsplass (når arbeiderne bærer noe) eller en fiende når noe er valgt | Venstre- eller høyreklikk |
 | Velg flere | Hold fingeren stille et øyeblikk, så dra en boks (er det soldater i boksen, velges bare de) | Hold inne, så dra |
 | Velg alle av samme type på skjermen | Dobbelttrykk | Dobbeltklikk |
 | Flytte kartet | Dra, eller trykk/dra på minikartet | Samme |

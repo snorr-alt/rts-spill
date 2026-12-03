@@ -58,6 +58,7 @@ var _pinch_mid := Vector2.ZERO
 var _box_a := Vector2.ZERO
 var _box_b := Vector2.ZERO
 var _last_tap_unit: Unit = null
+var _last_tap_building: Building = null
 var _last_tap_time := -10.0
 var _markers: Array = []  # [world_pos, age, color]
 var _arrows: Array = []  # [from, to, age]
@@ -246,6 +247,8 @@ func on_unit_died(u: Unit) -> void:
 
 func on_building_died(b: Building) -> void:
 	b.player.buildings.erase(b)
+	if _last_tap_building == b:
+		_last_tap_building = null
 	if selected_building == b:
 		selected_building = null
 	_marks.append([b.center(), 0.0, b.size * 14.0])
@@ -625,10 +628,20 @@ func tap_world(world: Vector2) -> void:
 		_last_tap_time = _clock
 		return
 	_last_tap_unit = null
+	var b := building_at(world)
 	if not selected.is_empty():
+		# Egen bygning: velg den, med mindre trykket gir arbeiderne en tydelig jobb der.
+		# Dobbelttrykk på bygningen velger den alltid.
+		var double := b != null and b == _last_tap_building and _clock - _last_tap_time < DOUBLE_TAP
+		_last_tap_building = b
+		_last_tap_time = _clock
+		if b != null and b.player == me and (double or not _is_job_for_selection(b)):
+			select_building(b)
+			return
 		command_at(world)
 		return
-	var b := building_at(world)
+	_last_tap_building = b
+	_last_tap_time = _clock
 	var sb := selected_building
 	if b != null and b != sb:
 		select_building(b)
@@ -648,6 +661,20 @@ func tap_world(world: Vector2) -> void:
 		selected_res = map.tile_of(world)
 	else:
 		clear_selection()
+
+
+## Gir et trykk på denne egne bygningen en jobb til de valgte arbeiderne?
+## (bygge ferdig, dyrke gården, eller levere det de bærer på en leveringsplass som tar det)
+func _is_job_for_selection(b: Building) -> bool:
+	for u in selected_workers():
+		var w := u as Worker
+		if not b.complete:
+			return true
+		if b.type == "farm":
+			return true
+		if w.carry > 0 and b.accepts(w.carry_kind):
+			return true
+	return false
 
 
 func command_at(world: Vector2) -> void:
