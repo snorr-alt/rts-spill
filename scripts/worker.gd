@@ -263,7 +263,7 @@ func _worker_state(delta: float) -> void:
 
 func _gather(delta: float) -> void:
 	if not _target_ok():
-		if carry < CAPACITY:
+		if carry < player.carry_capacity():
 			_find_resource()
 		else:
 			_go_town()
@@ -275,12 +275,12 @@ func _gather(delta: float) -> void:
 		farm.sow(delta)
 		_gather_t = 0.0
 		return
-	_gather_t += delta * player.gather_mult
+	_gather_t += delta * player.gather_rate(kind)
 	if _gather_t < RATE[kind]:
 		return
 	_gather_t = 0.0
 	carry += farm.take_food() if farm != null else map.take(target)
-	if carry >= CAPACITY:
+	if carry >= player.carry_capacity():
 		_go_town()
 	elif not _target_ok():
 		_find_resource()
@@ -311,7 +311,7 @@ func _after_fight() -> void:
 func _draw_body(o: Vector2) -> void:
 	# Lasten på ryggen i ressursens farge
 	if carry > 0:
-		var h := 2.0 + 8.0 * carry / CAPACITY
+		var h := 2.0 + 8.0 * carry / player.carry_capacity()
 		var col: Color = CARRY_COLOR.get(carry_kind, Color.WHITE)
 		draw_rect(Rect2(o + Vector2(-10, 2 - h), Vector2(6, h)), col)
 		draw_rect(Rect2(o + Vector2(-10, 2 - h), Vector2(6, h)), col.darkened(0.4), false, 1.0)

@@ -10,7 +10,8 @@ var units: Array[Unit] = []
 var buildings: Array[Building] = []
 var gather_mult := 1.0
 var defeated := false
-var age := 0  # 0 = mørketid, 1 = føydaltid
+var age := 0  # 0 = mørketid, 1 = føydaltid, 2 = borgtid
+var techs := {}  # ferdig forskning: id -> true
 ## Statistikk (brukes i testen og på sluttskjermen). «types» teller trente enheter per type.
 var stats := {"gathered": 0, "trained": 0, "built": 0, "kills": 0, "lost": 0, "types": {}}
 
@@ -129,15 +130,87 @@ func researching(tech: String) -> bool:
 
 ## Hvorfor føydaltid ikke kan forskes ennå ("" hvis den kan)
 func feudal_block_reason() -> String:
-	if age >= 1 or researching("feudal"):
-		return "Ferdig" if age >= 1 else "Forskes"
-	var kinds := 0
-	for t: String in Defs.FEUDAL_NEEDS:
-		if has_complete(t):
-			kinds += 1
-	if kinds < 2:
-		return "Krever 2 av: sagbruk, gruveleir, mølle, brakker"
+	return tech_block_reason("feudal")
+
+
+## Hvorfor en forskning ikke kan startes ennå ("" hvis den kan)
+func tech_block_reason(id: String) -> String:
+	var t: Dictionary = Defs.TECHS[id]
+	if techs.has(id):
+		return "Ferdig"
+	if researching(id):
+		return "Forskes"
+	if t.has("gives_age"):
+		if age >= t.gives_age:
+			return "Ferdig"
+		if age < t.gives_age - 1:
+			return Defs.AGES[t.gives_age - 1]
+		var needs: Array = Defs.AGE_NEEDS[t.gives_age]
+		var kinds := 0
+		var names: PackedStringArray = []
+		for b: String in needs:
+			names.append(Defs.BUILDINGS[b].name.to_lower())
+			if has_complete(b):
+				kinds += 1
+		if kinds < 2:
+			return "Krever 2 av: " + ", ".join(names)
+		return ""
+	if age < t.age:
+		return Defs.AGES[t.age]
+	if t.has("needs") and not techs.has(t.needs):
+		return "Krever " + Defs.TECHS[t.needs].name.to_lower()
 	return ""
+
+
+# ------------------------------------------------------------------ oppgraderinger
+
+## Hvilken enhet en type er blitt etter oppgraderinger (sverdmann → langsverdmann osv.)
+func unit_form(type: String) -> String:
+	var t := type
+	for id: String in techs:
+		var up = Defs.TECHS[id].get("upgrade")
+		if up != null and up[0] == t:
+			t = up[1]
+	return t
+
+
+## Statistikken til en enhetstype for denne spilleren, med alle oppgraderinger
+func unit_stats(type: String) -> Dictionary:
+	var d: Dictionary = Defs.UNITS[unit_form(type)].duplicate(true)
+	for id: String in techs:
+		var t: Dictionary = Defs.TECHS[id]
+		var st = t.get("stats")
+		if st != null and d["class"] in st.classes:
+			for k: String in ["atk", "armor", "parmor", "range"]:
+				if st.has(k) and (k != "range" or d.range > 0.0):
+					d[k] += st[k]
+		if type == "worker" and t.has("worker_speed"):
+			d.speed *= 1.0 + t.worker_speed
+	return d
+
+
+## Samlefart for en ressurs: vanskelighetsgrad × forskning
+func gather_rate(kind: String) -> float:
+	var m := gather_mult
+	for id: String in techs:
+		var g = Defs.TECHS[id].get("gather")
+		if g != null and g.has(kind):
+			m *= 1.0 + g[kind]
+	return m
+
+
+func carry_capacity() -> int:
+	var c := 10
+	for id: String in techs:
+		c += Defs.TECHS[id].get("capacity", 0)
+	return c
+
+
+func farm_food() -> int:
+	var f: int = Defs.BUILDINGS.farm.food
+	for id: String in techs:
+		f += Defs.TECHS[id].get("farm_food", 0)
+	return f
 
 
 func count_class(cls: String) -> int:

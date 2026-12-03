@@ -22,12 +22,14 @@ static var difficulty := 1
 static var ai_both := false  # brukes av testen: begge lag styres av AI
 static var seed_override := -1
 static var skip_menu := false
+static var fog_on := true  # fog of war, kan slås av i startmenyen
 
 var map: GameMap
 var players: Array[Player] = []
 var me: Player
 var ais: Array[AIController] = []
 var units_root: Node2D
+var fog: Fog
 var overlay: Node2D
 var cam: Camera2D
 var hud: Hud
@@ -79,6 +81,9 @@ func _ready() -> void:
 	units_root.y_sort_enabled = true
 	add_child(units_root)
 
+	fog = Fog.new()
+	add_child(fog)
+
 	overlay = Node2D.new()
 	overlay.z_index = 50
 	overlay.draw.connect(_draw_overlay)
@@ -100,6 +105,7 @@ func _ready() -> void:
 		ais.append(AIController.new(self, players[0], Defs.DIFFICULTY[1]))
 	for a in ais:
 		add_child(a)
+	fog.setup(self, fog_on)
 
 	cam = Camera2D.new()
 	cam.position = me.town().center()
@@ -121,6 +127,8 @@ func _add_building(p: Player, type: String, c: Vector2i, built: bool) -> Buildin
 	b.setup(self, p, type, c, built)
 	units_root.add_child(b)
 	p.buildings.append(b)
+	if fog.ready_ and fog.enabled and p != me:
+		b.visible = fog.building_known(me.team, b)
 	# Flytt enheter som står der bygningen kommer
 	var wr := b.world_rect()
 	for q in players:
@@ -166,6 +174,8 @@ func spawn_unit(p: Player, type: String, from: Building) -> Unit:
 	u.position = map.center_of(best) + Vector2(randf_range(-6, 6), randf_range(-6, 6))
 	units_root.add_child(u)
 	p.units.append(u)
+	if fog.ready_ and fog.enabled and p != me:
+		u.visible = fog.sees(me.team, map.tile_of(u.position))
 	p.stats.trained += 1
 	p.stats.types[type] = p.stats.types.get(type, 0) + 1
 	if from.rally != Vector2.INF:
@@ -203,6 +213,11 @@ func set_rally(b: Building, at: Vector2) -> void:
 
 func on_tech_done(p: Player, id: String) -> void:
 	var t: Dictionary = Defs.TECHS[id]
+	p.techs[id] = true
+	for u in p.units:
+		u.refresh_stats()
+	if not t.has("gives_age") and p == me and not me.is_ai:
+		hud.message("%s er ferdig" % t.name)
 	if t.has("gives_age"):
 		p.age = maxi(p.age, t.gives_age)
 		for b in p.buildings:
@@ -316,6 +331,8 @@ func unit_at(world: Vector2) -> Unit:
 	var best_d := Unit.PICK_RADIUS / clampf(cam.zoom.x, 0.8, 2.0) * 1.4
 	for p in players:
 		for u in p.units:
+			if p != me and not u.visible:
+				continue  # skjult i tåken
 			var d := u.position.distance_to(world + Vector2(0, 3))
 			if p == me:
 				d *= 0.8  # egne enheter er lettere å treffe
@@ -328,7 +345,7 @@ func unit_at(world: Vector2) -> Unit:
 func building_at(world: Vector2) -> Building:
 	for p in players:
 		for b in p.buildings:
-			if b.contains(world):
+			if b.contains(world) and (p == me or b.visible):
 				return b
 	return null
 

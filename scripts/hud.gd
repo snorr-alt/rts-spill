@@ -3,7 +3,7 @@ extends CanvasLayer
 ## Ressurslinje øverst, minikart oppe til høyre og panel nederst for det som er valgt.
 ## Store knapper for fingre. Har også startmeny, pausemeny og sluttskjerm.
 
-const MAX_BUTTONS := 7
+const MAX_BUTTONS := 8
 
 
 ## Lite ikon for hver ressurs, tegnet i kode
@@ -79,11 +79,19 @@ class Minimap extends Control:
 		var s := SCALE / GameMap.TILE
 		draw_texture_rect(tex, Rect2(Vector2.ZERO, size), false)
 		for p in main.players:
+			var mine: bool = p == main.me
 			for b in p.buildings:
+				if not mine and not b.visible:
+					continue
 				var r := b.world_rect()
 				draw_rect(Rect2(r.position * s, r.size * s).grow(1.0), p.color.lightened(0.2) if b.complete else p.color.darkened(0.3))
 			for u in p.units:
+				if not mine and not u.visible:
+					continue
 				draw_rect(Rect2(u.position * s - Vector2(1.5, 1.5), Vector2(3, 3)), p.color.lightened(0.35))
+		# Samme tåke som på kartet (svart der du aldri har vært)
+		if main.fog.enabled:
+			draw_texture_rect(main.fog.tex, Rect2(Vector2.ZERO, size), false)
 		for pg in _pings:
 			var a: float = 1.0 - pg[1] / 3.0
 			draw_arc(pg[0] * s, 4.0 + 10.0 * fposmod(pg[1], 1.0), 0, TAU, 16, Color(1, 0.2, 0.2, a), 2.0)
@@ -325,6 +333,15 @@ func show_menu() -> void:
 		b.custom_minimum_size = Vector2(200, 80)
 		row.add_child(b)
 	_overlay_box.add_child(row)
+	var fog_btn := _button("", func() -> void: pass)
+	fog_btn.custom_minimum_size = Vector2(320, 64)
+	fog_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	var set_text := func() -> void: fog_btn.text = "Fog of war: " + ("PÅ" if Main.fog_on else "AV")
+	set_text.call()
+	fog_btn.pressed.connect(func() -> void:
+		Main.fog_on = not Main.fog_on
+		set_text.call())
+	_overlay_box.add_child(fog_btn)
 	_show_overlay("menu")
 
 
@@ -399,7 +416,9 @@ func _set_buttons(list: Array) -> void:
 			buttons[i].visible = i < list.size()
 			if i < list.size():
 				buttons[i].text = list[i][0]
-				buttons[i].custom_minimum_size.x = 150 if "\n" in list[i][0] else 112
+				var lines: int = list[i][0].count("\n") + 1
+				buttons[i].custom_minimum_size.x = 150 if lines > 1 else 112
+				buttons[i].add_theme_font_size_override("font_size", 19 if lines > 2 else 24)
 	for i in list.size():
 		_actions[i] = list[i][1]
 		buttons[i].disabled = not list[i][2]
@@ -504,8 +523,9 @@ func _update_bottom() -> void:
 			for k: String in b.def.drop:
 				names.append(Defs.RES_NAMES[k].to_lower())
 			text += "\nLeveringsplass for " + " og ".join(names)
-		elif b.type == "tower":
-			text += "\nSkyter fiender innen %d ruter" % int(b.def.range)
+		elif b.def.has("atk"):
+			var n: int = b.def.get("arrows", 1)
+			text += "\nSkyter %s innen %d ruter" % ["fiender" if n == 1 else "%d piler om gangen" % n, int(b.def.range)]
 		if not b.queue.is_empty():
 			var first := Defs.item(b.queue[0])
 			var verb := "Forsker" if Defs.is_tech(b.queue[0]) else "Trener"
@@ -514,21 +534,26 @@ func _update_bottom() -> void:
 			text += "\nTrykk på kartet for samlingspunkt" if b.rally == Vector2.INF else "\nSamlingspunkt satt (trykk bygningen for å fjerne)"
 		if b.trains_anything() and me.pop_with_queue() >= me.pop_cap() and me.pop_cap() < Defs.POP_MAX:
 			text += "\nFolketallet er fullt – bygg hus!"
-		if "feudal" in b.def.trains and me.age == 0 and not me.researching("feudal"):
-			var why := me.feudal_block_reason()
-			if why != "":
-				text += "\nFøydaltid: " + why.to_lower()
+		# Neste tidsalder: vis hva som mangler
+		for age_tech: String in ["feudal", "castle"]:
+			if age_tech in b.def.trains and me.age == Defs.TECHS[age_tech].gives_age - 1 and not me.researching(age_tech):
+				var why := me.tech_block_reason(age_tech)
+				if why.begins_with("Krever"):
+					text += "\n%s: %s" % [Defs.TECHS[age_tech].name, why.to_lower()]
 		info.text = text
 		var list: Array = []
 		for u: String in b.def.trains:
 			var d := Defs.item(u)
-			if Defs.is_tech(u) and (me.age >= d.gives_age or me.researching(u)):
+			if Defs.is_tech(u) and not _show_tech(me, u):
 				continue
 			var why := b.train_block_reason(u)
 			var line := Defs.cost_text(d.cost)
-			if why == Defs.AGES[1]:
+			if why in Defs.AGES:
 				line = why
-			list.append(["%s\n%s" % [d.name, line], b.train.bind(u), why == ""])
+			var label: String = d.name
+			if Defs.is_tech(u) and not d.has("gives_age"):
+				label += "\n" + _tech_short(d)
+			list.append(["%s\n%s" % [label, line], b.train.bind(u), why == ""])
 		if not b.queue.is_empty():
 			list.append(["Avbryt", b.cancel_last, true])
 		list.append(["Fjern valg", main.clear_selection, true])
@@ -545,6 +570,39 @@ func _update_bottom() -> void:
 		_set_buttons([["Fjern valg", main.clear_selection, true]])
 		return
 	bottom.visible = false
+
+
+## Skal en forskning vises som knapp? Ferdige skjules, nivå 2 vises først når nivå 1 er ferdig,
+## og bare neste tidsalder vises.
+func _show_tech(p: Player, id: String) -> bool:
+	var t: Dictionary = Defs.TECHS[id]
+	if p.techs.has(id) or p.researching(id):
+		return false
+	if t.has("gives_age"):
+		return p.age == t.gives_age - 1
+	if t.has("needs") and not p.techs.has(t.needs):
+		return false
+	return true
+
+
+## Kort beskrivelse til knappen, f.eks. «+1 angrep» eller «+20 % tre»
+func _tech_short(t: Dictionary) -> String:
+	if t.has("upgrade"):
+		return "oppgradering"
+	if t.has("stats"):
+		var parts: PackedStringArray = []
+		for k: String in ["atk", "armor", "range"]:
+			if t.stats.has(k):
+				parts.append("+%d %s" % [t.stats[k], {"atk": "angrep", "armor": "rustning", "range": "rekkevidde"}[k]])
+		return ", ".join(parts)
+	if t.has("gather"):
+		var k: String = t.gather.keys()[0]
+		return "+%d %% %s" % [int(t.gather[k] * 100), Defs.RES_NAMES[k].to_lower()]
+	if t.has("farm_food"):
+		return "+%d mat per gård" % t.farm_food
+	if t.has("capacity"):
+		return "+%d last, fortere" % t.capacity
+	return ""
 
 
 func _selection_text(sel: Array[Unit]) -> String:

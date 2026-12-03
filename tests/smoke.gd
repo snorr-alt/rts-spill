@@ -97,6 +97,8 @@ func _run() -> void:
 		return
 	if not await _part_b():
 		return
+	if not await _part_c():
+		return
 	print("SMOKE OK")
 	get_tree().quit(0)
 
@@ -119,6 +121,27 @@ func _part_a() -> bool:
 			return false
 		near[k] = r.target
 	print("1 ok: ressurser ved basen ", near)
+
+	# 1b: fog of war
+	await _wait(0.5)
+	var fog := main.fog
+	if not fog.enabled:
+		_fail("fog of war skulle være på som standard")
+		return false
+	if not fog.sees(0, tc.cell) or fog.knows(0, foe.town().cell):
+		_fail("feil sikt ved start: ser egen base %s, kjenner fiendens %s" % [fog.sees(0, tc.cell), fog.knows(0, foe.town().cell)])
+		return false
+	for u in foe.units:
+		if u.visible:
+			_fail("fiendens arbeidere skulle vært skjult i tåken")
+			return false
+	if foe.town().visible:
+		_fail("fiendens rådhus skulle vært skjult før det er oppdaget")
+		return false
+	if main.unit_at(foe.units[0].position) != null:
+		_fail("kunne velge en fiende som er skjult i tåken")
+		return false
+	print("1b ok: fog of war skjuler fienden")
 
 	# 2
 	var w: Worker = me.units[0]
@@ -355,6 +378,62 @@ func _part_a() -> bool:
 			return false
 	print("6d ok: styrketrekant ", checks)
 
+	# 6e: smie
+	me.res = {"wood": 5000, "food": 5000, "gold": 5000, "stone": 5000}
+	var smithy := main.place_building(me, "smithy", _spot(3, tc.cell + Vector2i(0, 8)), [])
+	if smithy == null:
+		_fail("smia ble ikke plassert")
+		return false
+	_finish(smithy)
+	var atk0: float = sword.def.atk
+	var range0: float = archer.def.range
+	if not smithy.train("melee_atk1"):
+		_fail("kunne ikke forske smiing: %s" % smithy.train_block_reason("melee_atk1"))
+		return false
+	if smithy.can_train("melee_atk2"):
+		_fail("nivå 2 skulle vært låst")
+		return false
+	if not await _wait_until(func() -> bool: return me.techs.has("melee_atk1"), 40.0):
+		_fail("smiing ble ikke ferdig")
+		return false
+	smithy.train("arch_atk1")
+	if not await _wait_until(func() -> bool: return me.techs.has("arch_atk1"), 40.0):
+		_fail("fjærpiler ble ikke ferdig")
+		return false
+	if sword.def.atk != atk0 + 1 or archer.def.range != range0 + 1:
+		_fail("oppgraderingene virket ikke på soldatene som finnes (angrep %d, rekkevidde %.1f)" % [sword.def.atk, archer.def.range])
+		return false
+	print("6e ok: smie – angrep %d→%d, rekkevidde %.1f→%.1f" % [atk0, sword.def.atk, range0, archer.def.range])
+
+	# 6f: økonomi, borgtid og enhetsoppgraderinger
+	var rate0: float = me.gather_rate("wood")
+	if not lumber.train("double_axe"):
+		_fail("kunne ikke forske dobbeløks: %s" % lumber.train_block_reason("double_axe"))
+		return false
+	if not await _wait_until(func() -> bool: return me.techs.has("double_axe"), 40.0):
+		_fail("dobbeløks ble ikke ferdig")
+		return false
+	if me.gather_rate("wood") <= rate0:
+		_fail("dobbeløks ga ikke raskere hogst")
+		return false
+	if not tc.train("castle"):
+		_fail("kunne ikke starte borgtid: %s" % tc.train_block_reason("castle"))
+		return false
+	if not await _wait_until(func() -> bool: return me.age == 2, 100.0):
+		_fail("borgtid ble ikke ferdig")
+		return false
+	var hp0: float = sword.max_hp
+	if not bk.train("up_longsword"):
+		_fail("kunne ikke forske langsverd: %s" % bk.train_block_reason("up_longsword"))
+		return false
+	if not await _wait_until(func() -> bool: return me.techs.has("up_longsword"), 60.0):
+		_fail("langsverd ble ikke ferdig")
+		return false
+	if sword.form != "longsword" or sword.max_hp <= hp0 or sword.display_name() != "Langsverdmann":
+		_fail("sverdmannen ble ikke langsverdmann (%s, liv %d)" % [sword.display_name(), sword.max_hp])
+		return false
+	print("6f ok: dobbeløks, borgtid, langsverdmann (liv %d→%d)" % [hp0, sword.max_hp])
+
 	# 7
 	var foe_tc := foe.town()
 	var victim := main.spawn_unit(foe, "worker", foe_tc)
@@ -392,6 +471,27 @@ func _part_a() -> bool:
 		_fail("tårnet skjøt ikke fienden")
 		return false
 	print("7b ok: tårnet skyter")
+
+	# 7c: borgen
+	var cspot := _spot(4, tc.cell + Vector2i(0, -9))
+	var castle := main.place_building(me, "castle", cspot, [])
+	if castle == null:
+		_fail("borgen ble ikke plassert: %s" % me.build_block_reason("castle"))
+		return false
+	_finish(castle)
+	var cap_with := me.pop_cap()
+	var arrows_before := main.arrows_fired
+	var cv := main.spawn_unit(foe, "knight", foe_tc)
+	cv.position = map.center_of(map.nearest_walkable(cspot + Vector2i(6, 1)))
+	cv.cmd_stop()
+	var cv_ref: WeakRef = weakref(cv)
+	if not await _wait_until(func() -> bool: return cv_ref.get_ref() == null, 40.0):
+		_fail("borgen drepte ikke ridderen")
+		return false
+	if main.arrows_fired - arrows_before < 3:
+		_fail("borgen skjøt for få piler")
+		return false
+	print("7c ok: borgen skyter (%d piler), folketall %d" % [main.arrows_fired - arrows_before, cap_with])
 
 	# 8
 	sword.position = archer.position + Vector2(0, 12)
@@ -492,8 +592,13 @@ func _part_b() -> bool:
 		_fail("nesten ingen kamp")
 		return false
 	for p in main.players:
+		print("   %s: %s, forskning %s" % [Defs.TEAM_NAMES[p.team], Defs.AGES[p.age], p.techs.keys()])
+	for p in main.players:
 		if p.defeated:
 			continue
+		if p.techs.size() < 3:
+			_fail("%s forsket for lite: %s" % [Defs.TEAM_NAMES[p.team], p.techs.keys()])
+			return false
 		if p.age < 1:
 			_fail("%s nådde ikke føydaltid" % Defs.TEAM_NAMES[p.team])
 			return false
@@ -522,6 +627,28 @@ func _b_ok() -> bool:
 	for a in main.ais:
 		waves += a.waves_sent
 	for p in main.players:
-		if p.stats.built < 3 or p.stats.trained < 15 or p.age < 1 or p.count_buildings("range") == 0:
+		if p.stats.built < 3 or p.stats.trained < 15 or p.age < 1 or p.count_buildings("range") == 0 or p.techs.size() < 3:
 			return false
 	return waves > 0 and main.players[0].stats.kills + main.players[1].stats.kills >= 5
+
+
+## Del C – fog of war slått av i menyen: alt er synlig fra start
+func _part_c() -> bool:
+	Main.ai_both = false
+	Main.fog_on = false
+	get_tree().paused = false
+	get_tree().reload_current_scene()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	await get_tree().process_frame
+	main = get_tree().current_scene as Main
+	var foe := main.players[1]
+	if main.fog.enabled or main.fog.visible:
+		_fail("fog of war ble ikke slått av")
+		return false
+	if not main.fog.sees(0, foe.town().cell) or not foe.town().visible or not foe.units[0].visible:
+		_fail("med fog of war av skulle fienden synes")
+		return false
+	Main.fog_on = true
+	print("C ok: fog of war kan slås av")
+	return true

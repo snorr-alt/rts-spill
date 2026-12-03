@@ -9,6 +9,9 @@ extends Node
 ##     neste bølge pluss en hjemmestyrke
 ##  5. forsvarer basen når den blir angrepet (arbeiderne hjelper til hvis det ikke finnes soldater)
 ##  6. angriper i bølger som blir større for hver gang
+##  7. forsker: trillebår, økonomi, smie og enhetsoppgraderinger, og går opp i borgtid
+## Med fog of war vet AI-en bare det den selv har sett (fiendens bygninger den har oppdaget og
+## soldatene den ser). Før den har funnet deg, gjetter den på motsatt side av kartet.
 ## Vanskelighetsgraden styrer samlefart, når første angrep kommer, bølgestørrelse og antall arbeidere.
 
 const BASE_RADIUS := 14.0 * GameMap.TILE
@@ -44,8 +47,10 @@ func _process(delta: float) -> void:
 	_think_t = 1.0
 	if player.defeated or main.game_over:
 		return
+	_remember_enemies()
 	_economy()
 	_build()
+	_research()
 	_military()
 	_defend()
 	_attack()
@@ -62,9 +67,13 @@ func _targets() -> Dictionary:
 	var t := {"food": 0.5, "wood": 0.42, "gold": 0.08, "stone": 0.0}
 	if player.count_buildings("barracks", true) > 0 or player.age >= 1:
 		t = {"food": 0.42, "wood": 0.28, "gold": 0.3, "stone": 0.0}
-	# Litt stein når den skal bygge tårn
+	# Litt stein når den skal bygge tårn, mer når den skal bygge borg
 	if player.age >= 1 and player.count_buildings("tower") < diff.towers and player.res.stone < 150:
 		t.stone = 0.08
+		t.wood -= 0.08
+	if player.age >= 1 and diff.castle_age and player.count_buildings("castle") < diff.castles and player.res.stone < 650:
+		t.stone = 0.14
+		t.food -= 0.06
 		t.wood -= 0.08
 	return t
 
@@ -105,15 +114,22 @@ func _economy() -> void:
 	var town := player.town()
 	if town != null and town.queue.is_empty() and workers.size() < diff.workers and not _saving_for_age():
 		town.train("worker")
-	# Føydaltid når økonomien er stor nok
-	if town != null and player.age == 0 and town.queue.is_empty() and workers.size() >= diff.feudal_workers:
-		town.train("feudal")
+	# Ny tidsalder når økonomien er stor nok
+	if town != null and town.queue.is_empty():
+		if player.age == 0 and workers.size() >= diff.feudal_workers:
+			town.train("feudal")
+		elif player.age == 1 and diff.castle_age and workers.size() >= diff.workers - 2:
+			town.train("castle")
 
 
 ## Sparer den mat til føydaltid? Da trener den verken arbeidere eller soldater som koster mat.
 func _saving_for_age() -> bool:
-	return player.age == 0 and not player.researching("feudal") \
-		and player.count_units("worker") >= diff.feudal_workers and player.res.food < 500
+	var w := player.count_units("worker")
+	if player.age == 0 and not player.researching("feudal"):
+		return w >= diff.feudal_workers and player.res.food < 500
+	if player.age == 1 and diff.castle_age and not player.researching("castle") and player.tech_block_reason("castle") == "":
+		return w >= diff.workers - 2 and (player.res.food < 800 or player.res.gold < 200)
+	return false
 
 
 func _most_needed(counts: Dictionary, targets: Dictionary, total: int) -> String:
@@ -184,8 +200,14 @@ func _build() -> void:
 	if diff.stable and player.count_buildings("stable") == 0 and player.can_afford(Defs.BUILDINGS.stable.cost):
 		_place("stable", 2)
 		return
+	if player.count_buildings("smithy") == 0 and player.can_afford(Defs.BUILDINGS.smithy.cost):
+		_place("smithy", 2)
+		return
 	if player.count_buildings("tower") < diff.towers and player.can_afford(Defs.BUILDINGS.tower.cost):
 		_place("tower", 2)
+		return
+	if player.age >= 2 and player.count_buildings("castle") < diff.castles and player.can_afford(Defs.BUILDINGS.castle.cost):
+		_place("castle", 4)
 		return
 	# Har den mye ubrukte ressurser, bygger den én brakke ekstra (ikke på lett)
 	if diff.name != "Lett" and barracks < diff.barracks + 1 and player.res.food > 500 and player.res.gold > 300 and player.res.wood > 300:
@@ -356,6 +378,9 @@ func _military() -> void:
 	for b in player.buildings:
 		if not b.complete or not b.trains_anything() or b.type == "town" or b.queue.size() >= 2:
 			continue
+		# Venter den på en oppgradering her, får køen tømmes først
+		if _upgrade_waiting(b):
+			continue
 		# Velg det som gir best mottiltak av det denne bygningen kan trene
 		var best := ""
 		var best_w := -INF
@@ -375,15 +400,15 @@ func _military() -> void:
 
 ## Hvor mye den vil ha av hver soldattype, ut fra hva motstanderen har (styrketrekanten)
 func _unit_wants() -> Dictionary:
+	# Bare fiender AI-en har sett (husket i _seen)
 	var inf := 0
 	var arch := 0
 	var cav := 0
-	for p in main.players:
-		if p == player:
-			continue
-		inf += p.count_class("inf")
-		arch += p.count_class("arch")
-		cav += p.count_class("cav")
+	for cls: String in _seen.values():
+		match cls:
+			"inf": inf += 1
+			"arch": arch += 1
+			"cav": cav += 1
 	var total := maxf(1.0, inf + arch + cav)
 	return {
 		"sword": 1.0 + 1.5 * cav / total * 0.3 + 0.5 * inf / total,
@@ -468,22 +493,100 @@ func _attack() -> void:
 	next_attack = main.game_time + 75.0
 
 
-## Nærmeste fiendebygning (helst rådhuset), ellers nærmeste fiendeenhet
+## Nærmeste kjente fiendebygning (helst rådhuset), ellers en fiende den ser, ellers en
+## gjetning: kartet er speilet, så fiendens base ligger trolig rett overfor sin egen.
 func _enemy_target(from: Vector2) -> Vector2:
 	var best := Vector2.INF
 	var best_d := INF
+	var fog: Fog = main.fog
 	for p in main.players:
 		if p == player:
 			continue
 		for b in p.buildings:
+			if not fog.building_known(player.team, b):
+				continue
 			var d := from.distance_to(b.center()) * (0.6 if b.type == "town" else 1.0)
 			if d < best_d:
 				best_d = d
 				best = b.center()
 		if best == Vector2.INF:
 			for u in p.units:
+				if not fog.sees(player.team, u.cell()):
+					continue
 				var d := from.distance_to(u.position)
 				if d < best_d:
 					best_d = d
 					best = u.position
+	if best == Vector2.INF:
+		var other: Vector2i = main.map.bases[1 - player.team]
+		var guess := main.map.center_of(other + Vector2i(1, 1))
+		# Er den gjettede basen alt undersøkt uten funn, leter den et annet sted
+		if fog.knows(player.team, other):
+			guess = main.map.center_of(Vector2i(randi_range(6, GameMap.W - 7), randi_range(6, GameMap.H - 7)))
+		best = guess
 	return best
+
+
+## Husk hvilke typer fiendesoldater AI-en har sett (brukes til å velge mottiltak)
+var _seen := {}
+
+
+func _remember_enemies() -> void:
+	for id in _seen.keys():
+		if not is_instance_valid(instance_from_id(id)):
+			_seen.erase(id)
+	for p in main.players:
+		if p == player:
+			continue
+		for u in p.units:
+			if u.is_military() and main.fog.sees(player.team, u.cell()):
+				_seen[u.get_instance_id()] = u.def["class"]
+
+
+# ---------------------------------------------------------------- forskning
+
+## Forsker det som passer: økonomi når den har folk på ressursen, smie etter hva hæren består av,
+## enhetsoppgraderinger når den har noen av typen. Sparer når den skal opp i ny tidsalder.
+func _research() -> void:
+	if _saving_for_age():
+		return
+	var counts := {"food": 0, "wood": 0, "gold": 0, "stone": 0}
+	for u in player.workers():
+		counts[(u as Worker).kind if (u as Worker).kind != "" else "food"] += 1
+	var army := {"inf": player.count_class("inf"), "arch": player.count_class("arch"), "cav": player.count_class("cav")}
+	for b in player.buildings:
+		if not b.complete or not b.queue.is_empty():
+			continue
+		for id: String in b.def.trains:
+			if not Defs.is_tech(id) or Defs.TECHS[id].has("gives_age") or not b.can_train(id):
+				continue
+			if _worth(id, counts, army):
+				b.train(id)
+				break
+
+
+## Finnes det en enhetsoppgradering i denne bygningen som AI-en vil ha og har råd til?
+func _upgrade_waiting(b: Building) -> bool:
+	for id: String in b.def.trains:
+		if Defs.is_tech(id) and Defs.TECHS[id].has("upgrade") and player.tech_block_reason(id) == "" \
+				and player.can_afford(Defs.TECHS[id].cost) and player.count_units(Defs.TECHS[id].upgrade[0]) >= 3:
+			return true
+	return false
+
+
+func _worth(id: String, counts: Dictionary, army: Dictionary) -> bool:
+	var t: Dictionary = Defs.TECHS[id]
+	if t.has("upgrade"):
+		return player.count_units(t.upgrade[0]) >= 3
+	if t.has("stats"):
+		var n := 0
+		for cls: String in t.stats.classes:
+			n += army[cls]
+		return n >= 3
+	if t.has("gather"):
+		return counts[t.gather.keys()[0]] >= 4
+	if t.has("farm_food"):
+		return player.count_buildings("farm") >= 4
+	if t.has("capacity"):
+		return player.count_units("worker") >= 15
+	return false

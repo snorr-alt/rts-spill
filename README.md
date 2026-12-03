@@ -8,14 +8,16 @@ Sanntidsstrategi i Age of Empires-stil for Android, laget i Godot 4.3 (2D, ovenf
 
 Hver gang det pushes til `main`, bygger GitHub Actions en ny APK automatisk. Byggingen stopper hvis testen i `tests/smoke.gd` feiler.
 
-## Spillet (versjon 0.4)
+## Spillet (versjon 0.5)
 Du (blå) mot datamaskinen (rød) på et kart på 96 × 64 ruter. Kartet er speilet gjennom midten, så begge får like gode startplasser. Du vinner når fienden har mistet rådhuset og alle enhetene sine.
 
 **Start:** rådhus, 3 arbeidere, 200 tre, 200 mat, 100 gull, 200 stein. Folketall 5.
 
 **Ressurser:** tre (skog), mat (bærbusker og gårder), gull og stein (gruver). Ved hver base er det skog, bær, gull og stein, og mer lenger ute. Arbeiderne bærer 10 om gangen til nærmeste leveringsplass. Bytter de type, mister de lasten.
 
-**Tidsaldre:** Du starter i **mørketid**. **Føydaltid** forskes i rådhuset (500 mat, 60 s) og krever to ulike av sagbruk, gruveleir, mølle og brakker. Rådhuset kan ikke trene arbeidere mens det forsker. Føydaltid låser opp skytebane, stall, tårn og spydmann.
+**Fog of war** (kan slås av i startmenyen): Kartet er svart der du aldri har vært. Der du har vært, ser du terreng og bygninger, men ikke soldater. Bare det enhetene og bygningene dine ser akkurat nå, er helt klart. Minikartet følger samme tåke. Fienden spiller med samme regler: den vet bare det den har sett, og leter etter deg på motsatt side av kartet til den finner deg.
+
+**Tidsaldre:** Du starter i **mørketid**. **Føydaltid** forskes i rådhuset (500 mat, 60 s) og krever to ulike av sagbruk, gruveleir, mølle og brakker. **Borgtid** (800 mat, 200 gull, 80 s) krever to ulike av skytebane, stall og smie. En bygning kan ikke trene mens den forsker.
 
 **Bygninger** (arbeiderne bygger, flere arbeidere bygger raskere). Byggemenyen har to sider: økonomi og militært.
 | Bygning | Pris | Liv | Byggetid | Krav | Gir |
@@ -29,7 +31,9 @@ Du (blå) mot datamaskinen (rød) på et kart på 96 × 64 ruter. Kartet er spei
 | Brakker | 175 tre | 1200 | 35 s | – | sverdmann, spydmann |
 | Skytebane | 175 tre | 1200 | 35 s | føydaltid, brakker | bueskytter |
 | Stall | 175 tre | 1200 | 35 s | føydaltid, brakker | speider, ridder |
-| Tårn | 25 tre, 125 stein | 700 | 40 s | føydaltid | skyter fiender innen 7 ruter |
+| Smie | 150 tre | 1200 | 35 s | føydaltid | oppgraderinger for angrep og rustning |
+| Tårn | 25 tre, 125 stein | 700 | 40 s | føydaltid | skyter fiender innen 7 ruter, tar 20 % mindre skade |
+| Borg | 650 stein | 4800 | 120 s | borgtid | +20 folk, skyter 3 piler innen 8 ruter, tar halv skade |
 
 **Enheter:**
 | Enhet | Pris | Liv | Angrep | Rustning (nærkamp/pil) | Fart | Spesielt |
@@ -41,6 +45,21 @@ Du (blå) mot datamaskinen (rød) på et kart på 96 × 64 ruter. Kartet er spei
 | Speider (føydal) | 80 mat | 45 | 4 | 0/2 | 125 | ser 10 ruter, +3 mot bueskyttere |
 | Ridder (føydal) | 60 mat, 75 gull | 100 | 10 | 2/2 | 105 | +4 mot bueskyttere |
 
+Borgtid gjør om enhetene (også de du har) når du forsker oppgraderingen: sverdmann → **langsverdmann** (60 liv, 9 angrep), bueskytter → **armbrøstskytter** (35 liv, 5 angrep, rekkevidde 5), ridder → **tung ridder** (120 liv, 12 angrep).
+
+**Forskning:**
+| Hvor | Forskning | Pris | Virkning |
+|---|---|---|---|
+| Rådhus | Trillebår (føydal) | 175 mat, 50 tre | arbeidere bærer 3 mer og går 10 % fortere |
+| Smie | Smiing → Jernstøping (borg) | 150 mat → 220 mat, 120 gull | +1 angrep for fotfolk og ryttere per nivå |
+| Smie | Skjellbrynje → Ringbrynje | 100 mat → 200 mat, 100 gull | +1 rustning (og pilrustning) for fotfolk |
+| Smie | Fjærpiler → Spisse piler | 100 mat, 50 gull → 200 mat, 100 gull | +1 angrep og +1 rekkevidde for bueskyttere |
+| Smie | Skjellbarding → Ringbarding | 150 mat → 250 mat, 150 gull | +1 rustning for ryttere |
+| Sagbruk | Dobbeløks → Buesag (borg) | 100 mat, 50 tre → 150 mat, 100 tre | 20 % raskere vedhogst per nivå |
+| Gruveleir | Gullgruvedrift, Steinbrudd | 100 mat, 75 tre hver | 15 % raskere |
+| Mølle | Hestesele → Tung plog (borg) | 75 mat, 75 tre → 125 mat, 125 tre | gårdene gir 75 og 125 mer mat |
+| Brakker / skytebane / stall | Langsverd, Armbrøst, Tung ridder (borg) | se spillet | oppgraderer enhetene |
+
 **Styrketrekanten** (som i Age of Empires): bueskytter slår fotfolk, rytter slår bueskytter, spydmann slår rytter. Skade = angrep + bonus – rustning (pilrustning mot piler), minst 1.
 
 Soldater som står i ro, angriper fiender de ser og slår tilbake når de blir angrepet. Lar de seg lokke langt hjemmefra, går de tilbake. Alle tall står i `scripts/defs.gd`.
@@ -50,9 +69,11 @@ Soldater som står i ro, angriper fiender de ser og slår tilbake når de blir a
 **Fienden** samler, bygger hus, leveringsplasser og gårder, går opp i føydaltid, bygger skytebane, stall og tårn, og trener de soldatene som slår det du har. Den angriper i bølger som blir større hver gang, forsvarer basen sin, og arbeiderne slår tilbake mot små angrep hvis den ikke har soldater hjemme.
 | Vanskelighetsgrad | Samlefart | Første angrep | Første bølge | Annet |
 |---|---|---|---|---|
-| Lett | 80 % | ca. 9:00 | 3 soldater | ingen stall eller tårn |
-| Normal | 100 % | ca. 7:00 | 5 soldater | 1 tårn |
-| Vanskelig | 120 % | ca. 5:00 | 7 soldater | 2 brakker, 2 tårn |
+| Lett | 80 % | ca. 9:00 | 3 soldater | ingen stall, tårn eller borgtid |
+| Normal | 100 % | ca. 7:00 | 5 soldater | 1 tårn, borgtid og 1 borg |
+| Vanskelig | 120 % | ca. 5:00 | 7 soldater | 2 brakker, 2 tårn, borgtid og 1 borg |
+
+Fienden forsker økonomi, smie og enhetsoppgraderinger når den har nok folk eller soldater av typen det gjelder.
 
 ## Styring
 | Handling | Berøring | PC |
@@ -76,7 +97,8 @@ Soldater som står i ro, angriper fiender de ser og slår tilbake når de blir a
 3. ~~Soldater og kamp~~ (0.3)
 4. ~~Fiende-AI~~ (0.3)
 5. ~~Leveringsplasser, gårder, samlingspunkt, føydaltid, skytebane, stall, tårn, spydmann, speider, ridder~~ (0.4)
-6. «Fog of war», smie med oppgraderinger, borgtid, mur og port (0.5)
+6. ~~Fog of war, smie, borgtid, borg, økonomioppgraderinger~~ (0.5)
+7. Mur og port (0.6)
 
 ## Filer
 - `scripts/defs.gd` – alle tall: priser, liv, angrep, byggetid, vanskelighetsgrader
@@ -86,9 +108,10 @@ Soldater som står i ro, angriper fiender de ser og slår tilbake når de blir a
 - `scripts/building.gd` – bygninger: byggeplass, trening, liv
 - `scripts/player.gd` – et lag: ressurser, enheter, bygninger, folketall
 - `scripts/ai.gd` – fiende-AI-en
+- `scripts/fog.gd` – fog of war: hva hvert lag har sett og ser nå, og tåkebildet
 - `scripts/main.gd` – kamera, berøring, valg, ordre, bygging, seier/tap
 - `scripts/hud.gd` – ressurslinje, minikart, panelet nederst, menyer
-- `tests/smoke.gd` – testen som kjøres ved hver bygging (del A: alle funksjoner, del B: AI mot AI på normal)
+- `tests/smoke.gd` – testen som kjøres ved hver bygging (del A: alle funksjoner, del B: AI mot AI på normal med fog of war, del C: fog of war av)
 - `tools/bench.gd` – ytelsesmåling med 170 enheter i kamp
 
 ## Ytelse
@@ -98,5 +121,6 @@ Målt med `tools/bench.gd` (170 enheter, kamp og samling, PC): ca. 1,9 ms per fy
 - panelet nederst og minikartet oppdateres 10 og 5 ganger i sekundet
 - søk etter nærmeste ressurs leser tabellen direkte
 - bakken er ett bilde, trærne er ferdigtegnede bilder, og kartet tegnes i biter på 16 × 16 ruter
+- fog of war regnes ut 5 ganger i sekundet, rad for rad, og enheter på samme rute telles én gang (fra 2,8 til 0,14 ms når enhetene står samlet, ca. 1,4 ms når de er spredt over hele kartet)
 
 Skriften er Saira Condensed (SIL Open Font License, se `fonts/OFL.txt`).

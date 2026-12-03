@@ -36,6 +36,7 @@ var _flash := 0.0
 var _guard_pos := Vector2.ZERO
 var _guarding := false  # jakter på en fiende den fikk øye på selv (ikke en ordre)
 var facing := Vector2.RIGHT
+var form := ""  # hva enheten er blitt etter oppgraderinger (f.eks. «longsword»)
 
 
 func setup(m: Node, p: Player, t: String) -> void:
@@ -43,11 +44,21 @@ func setup(m: Node, p: Player, t: String) -> void:
 	map = m.map
 	player = p
 	type = t
-	def = Defs.UNITS[t]
+	def = p.unit_stats(t)
+	form = p.unit_form(t)
 	max_hp = def.hp
 	hp = max_hp
 	_scan_t = randf() * 0.5
 	_anim = randf() * 10.0
+
+
+## Oppdater statistikken etter ny forskning (beholder samme andel liv)
+func refresh_stats() -> void:
+	var frac := hp / max_hp
+	def = player.unit_stats(type)
+	form = player.unit_form(type)
+	max_hp = def.hp
+	hp = max_hp * frac
 
 
 func is_military() -> bool:
@@ -365,14 +376,22 @@ func _draw_body(o: Vector2) -> void:
 			if state == S.ATTACK and _cool > def.cooldown - 0.25:
 				swing = -1.2
 			var hand := o + dir.orthogonal() * 6.0
-			draw_line(hand, hand + dir.rotated(swing) * 12.0, Color(0.85, 0.85, 0.9), 2.5)
+			var blade := 17.0 if form == "longsword" else 12.0
+			draw_line(hand, hand + dir.rotated(swing) * blade, Color(0.85, 0.85, 0.9), 2.5)
 			draw_circle(o - dir.orthogonal() * 6.0, 4.0, col.darkened(0.35))  # skjold
+			if form == "longsword":
+				draw_line(o + Vector2(0, -13), o + Vector2(-3, -18), Color(0.85, 0.15, 0.15), 3.0)  # fjærbusk
 		"archer":
 			draw_circle(o, 6.0, col)
 			draw_circle(o + Vector2(0, -7), 4.0, Color(0.93, 0.78, 0.62))
 			draw_arc(o + Vector2(0, -8), 4.5, PI, TAU, 10, Color(0.25, 0.45, 0.2), 2.5)  # hette
 			var bc := o + dir * 7.0
-			draw_arc(bc, 7.0, dir.angle() - 1.2, dir.angle() + 1.2, 10, Color(0.5, 0.32, 0.15), 2.0)
+			if form == "crossbow":
+				# Armbrøst: stokk framover og bue på tvers
+				draw_line(o, o + dir * 12.0, Color(0.45, 0.30, 0.15), 2.5)
+				draw_line(o + dir * 10.0 + dir.orthogonal() * 6.0, o + dir * 10.0 - dir.orthogonal() * 6.0, Color(0.5, 0.32, 0.15), 2.0)
+			else:
+				draw_arc(bc, 7.0, dir.angle() - 1.2, dir.angle() + 1.2, 10, Color(0.5, 0.32, 0.15), 2.0)
 		"spear":
 			draw_circle(o, 6.5, col)
 			draw_circle(o + Vector2(0, -8), 4.2, Color(0.93, 0.78, 0.62))
@@ -391,7 +410,7 @@ func _draw_body(o: Vector2) -> void:
 
 ## Rytter: hest sett ovenfra-skrått, med rytteren oppå
 func _draw_horse(o: Vector2, dir: Vector2, col: Color) -> void:
-	var horse := Color(0.45, 0.30, 0.18) if type == "scout" else Color(0.85, 0.85, 0.85)
+	var horse := Color(0.45, 0.30, 0.18) if type == "scout" else (Color(0.25, 0.25, 0.28) if form == "heavyknight" else Color(0.85, 0.85, 0.85))
 	var side := 1.0 if dir.x >= 0.0 else -1.0
 	var gallop := sin(_anim * 16.0) * 2.0 if state in [S.MOVE, S.ATTACK] and not _path.is_empty() else 0.0
 	# Bein

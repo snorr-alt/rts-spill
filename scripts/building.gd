@@ -47,7 +47,7 @@ func setup(m: Node, p: Player, t: String, c: Vector2i, built: bool) -> void:
 	complete = built
 	progress = 1.0 if built else 0.0
 	hp = max_hp if built else maxf(1.0, max_hp * 0.05)
-	food = def.get("food", 0)
+	food = p.farm_food() if t == "farm" else 0
 	if not is_walkable():
 		for y in size:
 			for x in size:
@@ -136,7 +136,7 @@ func sow(delta: float) -> bool:
 		return false
 	sow_progress = minf(1.0, sow_progress + delta / def.sow_time)
 	if sow_progress >= 1.0:
-		food = def.food
+		food = player.farm_food()
 		sow_progress = 0.0
 		return true
 	return false
@@ -147,14 +147,14 @@ func train_block_reason(id: String) -> String:
 	if not complete or dead or not id in def.trains:
 		return "Ikke her"
 	var d := Defs.item(id)
-	if player.age < d.age:
-		return Defs.AGES[d.age]
 	if Defs.is_tech(id):
-		var why := player.feudal_block_reason()
+		var why := player.tech_block_reason(id)
 		if why != "":
 			return why
 		if not queue.is_empty():
 			return "Køen må være tom"
+	elif player.age < d.age:
+		return Defs.AGES[d.age]
 	elif queue.size() >= 5:
 		return "Køen er full"
 	elif player.pop_with_queue() >= player.pop_cap():
@@ -196,7 +196,7 @@ func train_progress() -> float:
 func take_damage(amount: float, from: Node2D) -> void:
 	if dead:
 		return
-	hp -= amount
+	hp -= amount * def.get("damage_taken", 1.0)
 	_flash = 0.15
 	main.on_damaged(self, from)
 	if hp <= 0.0:
@@ -233,7 +233,7 @@ func _process(delta: float) -> void:
 					main.on_tech_done(player, id)
 				else:
 					main.spawn_unit(player, id, self)
-	if type == "tower" and complete:
+	if def.has("atk") and complete:
 		_tower(delta)
 	# Tegn på nytt bare når noe kan ha endret seg, og bare når bygningen er på skjermen
 	_redraw_t -= delta
@@ -242,19 +242,30 @@ func _process(delta: float) -> void:
 		queue_redraw()
 
 
-## Tårnet skyter på nærmeste fiende innenfor rekkevidde
+## Tårn og borg skyter på nærmeste fiende innenfor rekkevidde. Borgen skyter flere piler om gangen.
 func _tower(delta: float) -> void:
 	_cool = maxf(0.0, _cool - delta)
 	_scan_t -= delta
 	if _cool > 0.0 or _scan_t > 0.0:
 		return
 	_scan_t = 0.25
-	var e: Unit = main.nearest_enemy_unit(center(), def.range * GameMap.TILE, player.team)
+	var reach: float = def.range * GameMap.TILE + size * GameMap.TILE * 0.5
+	var e: Unit = main.nearest_enemy_unit(center(), reach, player.team)
 	if e == null:
 		return
 	_cool = def.cooldown
-	main.add_arrow(center() + Vector2(0, -26), e.position + Vector2(0, -4))
-	e.take_damage(Defs.damage(def, e.def), self)
+	var top := center() + Vector2(0, -26 if type == "tower" else -size * 12)
+	for k in def.get("arrows", 1):
+		# Ekstra piler går til andre fiender i nærheten hvis det finnes noen
+		var t := e
+		if k > 0:
+			var other: Unit = main.nearest_enemy_unit(e.position + Vector2(randf_range(-40, 40), randf_range(-40, 40)), 64.0, player.team)
+			if other != null:
+				t = other
+		if t.dead:
+			continue
+		main.add_arrow(top, t.position + Vector2(0, -4))
+		t.take_damage(Defs.damage(def, t.def), self)
 
 
 # ------------------------------------------------------------------ tegning
@@ -286,6 +297,10 @@ func _draw() -> void:
 				_draw_stable(s, team_col)
 			"tower":
 				_draw_tower(s, team_col)
+			"smithy":
+				_draw_smithy(s, team_col)
+			"castle":
+				_draw_castle(s, team_col)
 	if _flash > 0.0:
 		draw_rect(Rect2(0, 0, s, s), Color(1, 0.3, 0.2, _flash * 2.0))
 	if selected:
@@ -339,7 +354,7 @@ func _draw_town(s: float, col: Color) -> void:
 	_shadow(r)
 	draw_rect(r, Color(0.72, 0.60, 0.42))
 	draw_rect(r, Color(0.45, 0.35, 0.22), false, 2.0)
-	var roof := Color(0.55, 0.23, 0.16) if player.age == 0 else Color(0.35, 0.38, 0.45)
+	var roof: Color = [Color(0.55, 0.23, 0.16), Color(0.35, 0.38, 0.45), Color(0.25, 0.27, 0.40)][player.age]
 	draw_colored_polygon(PackedVector2Array([Vector2(0, 30), Vector2(s * 0.5, 0), Vector2(s, 30)]), roof)
 	draw_rect(Rect2(0, 28, s, 6), col.darkened(0.2))
 	draw_rect(Rect2(s * 0.5 - 8, s - 30, 16, 26), Color(0.30, 0.19, 0.10))
@@ -468,3 +483,44 @@ func _draw_tower(s: float, col: Color) -> void:
 		draw_rect(Rect2(3 + k * 9, -34, 6, 7), Color(0.60, 0.58, 0.55))
 	draw_rect(Rect2(s * 0.5 - 3, -16, 6, 10), Color(0.15, 0.12, 0.10))
 	draw_rect(Rect2(5, -4, s - 10, 4), col)
+
+
+func _draw_smithy(s: float, col: Color) -> void:
+	var r := Rect2(2, 14, s - 4, s - 18)
+	_shadow(r)
+	draw_rect(r, Color(0.45, 0.42, 0.40))
+	draw_rect(r, Color(0.25, 0.23, 0.22), false, 2.0)
+	_roof(s, 2, 18, Color(0.30, 0.28, 0.30))
+	draw_rect(Rect2(2, 16, s - 4, 4), col)
+	# Pipe med glør og ambolt
+	draw_rect(Rect2(s - 24, -6, 12, 22), Color(0.35, 0.30, 0.28))
+	draw_circle(Vector2(s - 18, -8), 4.0 + 2.0 * absf(sin(main.game_time * 2.0)), Color(0.6, 0.6, 0.6, 0.5))
+	draw_rect(Rect2(s * 0.5 - 14, s - 30, 28, 22), Color(0.25, 0.12, 0.06))
+	draw_rect(Rect2(s * 0.5 - 10, s - 24, 20, 10), Color(1.0, 0.45 + 0.15 * sin(main.game_time * 6.0), 0.1))
+	var a := Vector2(18, s * 0.55)
+	draw_rect(Rect2(a, Vector2(16, 6)), Color(0.2, 0.2, 0.22))
+	draw_rect(Rect2(a + Vector2(5, 6), Vector2(6, 8)), Color(0.2, 0.2, 0.22))
+
+
+func _draw_castle(s: float, col: Color) -> void:
+	var stone := Color(0.62, 0.60, 0.56)
+	var dark := Color(0.38, 0.36, 0.34)
+	var r := Rect2(10, 18, s - 20, s - 24)
+	_shadow(r)
+	draw_rect(r, stone)
+	draw_rect(r, dark, false, 2.0)
+	# Fire hjørnetårn
+	for c in [Vector2(4, 8), Vector2(s - 28, 8), Vector2(4, s - 30), Vector2(s - 28, s - 30)]:
+		draw_rect(Rect2(c, Vector2(24, 26)), stone.lightened(0.05))
+		draw_rect(Rect2(c, Vector2(24, 26)), dark, false, 2.0)
+		for k in 3:
+			draw_rect(Rect2(c + Vector2(k * 9, -6), Vector2(6, 6)), stone.lightened(0.05))
+	# Hovedtårn i midten
+	draw_rect(Rect2(s * 0.5 - 20, 0, 40, s * 0.6), stone.lightened(0.1))
+	draw_rect(Rect2(s * 0.5 - 20, 0, 40, s * 0.6), dark, false, 2.0)
+	for k in 4:
+		draw_rect(Rect2(s * 0.5 - 20 + k * 11, -7, 7, 7), stone.lightened(0.1))
+	draw_rect(Rect2(s * 0.5 - 20, 14, 40, 5), col)
+	draw_rect(Rect2(s * 0.5 - 12, s - 34, 24, 30), Color(0.20, 0.13, 0.08))
+	draw_arc(Vector2(s * 0.5, s - 34), 12.0, PI, TAU, 12, Color(0.20, 0.13, 0.08), 3.0)
+	_flag(Vector2(s * 0.5, 0), col)
