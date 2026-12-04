@@ -54,6 +54,11 @@ const UNITS := {
 		"hp": 35, "atk": 5, "range": 5.0, "cooldown": 1.6, "armor": 0, "parmor": 0, "speed": 80.0, "sight": 8.0,
 		"vs_building": 0.4, "bonus": {"inf": 3},
 	},
+	"ram": {
+		"name": "Rambukk", "class": "siege", "cost": {"wood": 160, "gold": 75}, "time": 30.0, "age": 2,
+		"hp": 175, "atk": 2, "range": 0.0, "cooldown": 3.0, "armor": 0, "parmor": 25, "speed": 45.0, "sight": 4.0,
+		"vs_building": 22.0, "bonus": {}, "only_buildings": true,
+	},
 	"heavyknight": {
 		"name": "Tung ridder", "class": "cav", "cost": {"food": 60, "gold": 75}, "time": 22.0, "age": 2,
 		"hp": 120, "atk": 12, "range": 0.0, "cooldown": 1.8, "armor": 2, "parmor": 2, "speed": 105.0, "sight": 6.0,
@@ -139,12 +144,25 @@ const BUILDINGS := {
 		"trains": ["melee_atk1", "inf_armor1", "arch_atk1", "cav_armor1", "melee_atk2", "inf_armor2", "arch_atk2", "cav_armor2"]},
 	"tower": {"name": "Tårn", "size": 1, "hp": 700, "cost": {"wood": 25, "stone": 125}, "time": 40.0, "pop": 0, "age": 1,
 		"trains": [], "atk": 5, "range": 7.0, "cooldown": 2.0, "sight": 9.0, "bonus": {}, "arrows": 1, "damage_taken": 0.8},
+	"workshop": {"name": "Verksted", "size": 3, "hp": 1200, "cost": {"wood": 200}, "time": 40.0, "pop": 0, "age": 2,
+		"trains": ["ram"]},
+	# Mur og port er én rute hver. Muren bygges som en linje fra et startpunkt til et sluttpunkt.
+	"palisade": {"name": "Palisade", "size": 1, "hp": 250, "cost": {"wood": 2}, "time": 5.0, "pop": 0, "age": 0,
+		"trains": [], "wall": true, "sight": 1.0},
+	"stonewall": {"name": "Steinmur", "size": 1, "hp": 1800, "cost": {"stone": 5}, "time": 8.0, "pop": 0, "age": 1,
+		"trains": [], "wall": true, "sight": 1.0, "damage_taken": 0.6},
+	"gate": {"name": "Port", "size": 1, "hp": 1200, "cost": {"wood": 25}, "time": 15.0, "pop": 0, "age": 0,
+		"trains": [], "wall": true, "gate": true, "sight": 2.0, "damage_taken": 0.7},
 	"castle": {"name": "Borg", "size": 4, "hp": 4800, "cost": {"stone": 650}, "time": 120.0, "pop": 20, "age": 2,
 		"trains": [], "atk": 8, "range": 8.0, "cooldown": 2.0, "sight": 10.0, "bonus": {}, "arrows": 3, "damage_taken": 0.5},
 }
 ## Byggemenyen har to sider, i denne rekkefølgen
 const BUILD_ECO := ["house", "lumber", "mining", "mill", "farm"]
-const BUILD_MIL := ["barracks", "range", "stable", "smithy", "tower", "castle"]
+const BUILD_MIL := ["barracks", "range", "stable", "smithy", "workshop"]
+const BUILD_DEF := ["palisade", "stonewall", "gate", "tower", "castle"]
+const BUILD_PAGES := [["Økonomi", BUILD_ECO], ["Militært", BUILD_MIL], ["Forsvar", BUILD_DEF]]
+## Lengste mur som kan legges i én omgang (ruter)
+const WALL_MAX := 40
 ## En ny tidsalder krever to ulike av disse bygningene fra tidsalderen før (som i Age of Empires II)
 const AGE_NEEDS := [[], ["lumber", "mining", "mill", "barracks"], ["range", "stable", "smithy"]]
 
@@ -156,14 +174,15 @@ const TEAM_NAMES := ["Blå", "Rød"]
 ## (øker med 2 for hver bølge), extra: hvor mange flere soldater enn bølgen den holder hjemme,
 ## workers: maks arbeidere, mil_workers: arbeidere før den begynner med soldater,
 ## feudal_workers: arbeidere før den går opp i føydaltid, towers: tårn den bygger,
-## castle_age: om den går opp i borgtid, castles: borger den bygger
+## castle_age: om den går opp i borgtid, castles: borger den bygger,
+## walls: "none", "front" (mur mot fienden) eller "ring" (mur rundt hele basen), rams: maks rambukker
 const DIFFICULTY := [
 	{"name": "Lett", "gather": 0.8, "first_attack": 540.0, "wave": 3, "extra": 1, "workers": 16, "mil_workers": 10,
-		"barracks": 1, "feudal_workers": 14, "towers": 0, "stable": false, "castle_age": false, "castles": 0},
+		"barracks": 1, "feudal_workers": 14, "towers": 0, "stable": false, "castle_age": false, "castles": 0, "walls": "none", "rams": 0},
 	{"name": "Normal", "gather": 1.0, "first_attack": 420.0, "wave": 5, "extra": 3, "workers": 22, "mil_workers": 12,
-		"barracks": 1, "feudal_workers": 16, "towers": 1, "stable": true, "castle_age": true, "castles": 1},
+		"barracks": 1, "feudal_workers": 16, "towers": 1, "stable": true, "castle_age": true, "castles": 1, "walls": "front", "rams": 2},
 	{"name": "Vanskelig", "gather": 1.2, "first_attack": 300.0, "wave": 7, "extra": 6, "workers": 26, "mil_workers": 12,
-		"barracks": 2, "feudal_workers": 16, "towers": 2, "stable": true, "castle_age": true, "castles": 1},
+		"barracks": 2, "feudal_workers": 16, "towers": 2, "stable": true, "castle_age": true, "castles": 1, "walls": "ring", "rams": 3},
 ]
 
 

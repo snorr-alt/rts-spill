@@ -13,7 +13,7 @@ var defeated := false
 var age := 0  # 0 = mørketid, 1 = føydaltid, 2 = borgtid
 var techs := {}  # ferdig forskning: id -> true
 ## Statistikk (brukes i testen og på sluttskjermen). «types» teller trente enheter per type.
-var stats := {"gathered": 0, "trained": 0, "built": 0, "kills": 0, "lost": 0, "types": {}}
+var stats := {"gathered": 0, "trained": 0, "built": 0, "kills": 0, "lost": 0, "types": {}, "built_types": {}}
 
 
 func _init(t: int) -> void:

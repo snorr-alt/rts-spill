@@ -172,7 +172,7 @@ func _find_resource() -> void:
 			_go_to_farm()
 			return
 	farm = null
-	var r := map.nearest_adjacent_tile(_start_cell(), KIND_TILE[kind])
+	var r := map.nearest_adjacent_tile(_start_cell(), KIND_TILE[kind], 6000, player.team)
 	if r.is_empty() or not _set_path_to_cell(r.goal):
 		if carry > 0:
 			_go_town()
@@ -294,10 +294,18 @@ func _after_build() -> void:
 	if built != null and is_instance_valid(built) and built.type == "farm" and built.complete and built.farmer == null:
 		cmd_farm(built)
 		return
+	# Nærmeste uferdige byggeplass innen 8 ruter (slik bygges en mur bit for bit langs linja)
+	var next: Building = null
+	var best_d := GameMap.TILE * 8.0
 	for b in player.buildings:
-		if not b.complete and not b.dead and b.distance_to(position) < GameMap.TILE * 8:
-			cmd_build(b)
-			return
+		if not b.complete and not b.dead:
+			var d := b.distance_to(position)
+			if d < best_d:
+				best_d = d
+				next = b
+	if next != null:
+		cmd_build(next)
+		return
 	if kind != "":
 		cmd_auto_gather()
 	else:

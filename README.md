@@ -8,7 +8,7 @@ Sanntidsstrategi i Age of Empires-stil for Android, laget i Godot 4.3 (2D, ovenf
 
 Hver gang det pushes til `main`, bygger GitHub Actions en ny APK automatisk. Byggingen stopper hvis testen i `tests/smoke.gd` feiler.
 
-## Spillet (versjon 0.5)
+## Spillet (versjon 0.6)
 Du (blå) mot datamaskinen (rød) på et kart på 96 × 64 ruter. Kartet er speilet gjennom midten, så begge får like gode startplasser. Du vinner når fienden har mistet rådhuset og alle enhetene sine.
 
 **Start:** rådhus, 3 arbeidere, 200 tre, 200 mat, 100 gull, 200 stein. Folketall 5.
@@ -34,6 +34,10 @@ Du (blå) mot datamaskinen (rød) på et kart på 96 × 64 ruter. Kartet er spei
 | Smie | 150 tre | 1200 | 35 s | føydaltid | oppgraderinger for angrep og rustning |
 | Tårn | 25 tre, 125 stein | 700 | 40 s | føydaltid | skyter fiender innen 7 ruter, tar 20 % mindre skade |
 | Borg | 650 stein | 4800 | 120 s | borgtid | +20 folk, skyter 3 piler innen 8 ruter, tar halv skade |
+| Verksted | 200 tre | 1200 | 40 s | borgtid | rambukk |
+| Palisade | 2 tre per rute | 250 | 5 s | – | mur av tre |
+| Steinmur | 5 stein per rute | 1800 | 8 s | føydaltid | sterk mur, tar 40 % mindre skade |
+| Port | 25 tre | 1200 | 15 s | – | dine egne går gjennom, fienden stenges ute; kan låses |
 
 **Enheter:**
 | Enhet | Pris | Liv | Angrep | Rustning (nærkamp/pil) | Fart | Spesielt |
@@ -44,6 +48,7 @@ Du (blå) mot datamaskinen (rød) på et kart på 96 × 64 ruter. Kartet er spei
 | Bueskytter (føydal) | 25 tre, 45 gull | 30 | 4, rekkevidde 4,5 | 0/0 | 80 | +2 mot fotfolk |
 | Speider (føydal) | 80 mat | 45 | 4 | 0/2 | 125 | ser 10 ruter, +3 mot bueskyttere |
 | Ridder (føydal) | 60 mat, 75 gull | 100 | 10 | 2/2 | 105 | +4 mot bueskyttere |
+| Rambukk (borg) | 160 tre, 75 gull | 175 | 44 mot bygninger | 0/25 | 45 | angriper bare bygninger og mur, tåler piler |
 
 Borgtid gjør om enhetene (også de du har) når du forsker oppgraderingen: sverdmann → **langsverdmann** (60 liv, 9 angrep), bueskytter → **armbrøstskytter** (35 liv, 5 angrep, rekkevidde 5), ridder → **tung ridder** (120 liv, 12 angrep).
 
@@ -64,14 +69,18 @@ Borgtid gjør om enhetene (også de du har) når du forsker oppgraderingen: sver
 
 Soldater som står i ro, angriper fiender de ser og slår tilbake når de blir angrepet. Lar de seg lokke langt hjemmefra, går de tilbake. Alle tall står i `scripts/defs.gd`.
 
+**Mur og port:** Velg arbeidere → **Bygg → Forsvar → Palisade/Steinmur**. Trykk der muren skal starte og der den skal slutte (eller dra kartet), så vises linja grønn og rød med antall ruter og pris før du trykker **Plasser**. Ruter med trær eller bygninger hoppes over, og egen mur som alt står der, telles ikke. Arbeiderne bygger én rute om gangen langs linja. **Port**: velg Port og trykk på muren der den skal stå (den erstatter den murbiten). Porten slipper dine egne gjennom og stenger fienden ute. Den kan **låses** fra panelet, så heller ikke dine egne slipper gjennom.
+
+**Gjennombrudd:** Finnes det ingen vei rundt fiendens mur, går soldatene løs på det svakeste stedet (palisade før steinmur, mur før port), og fortsetter mot målet når muren er nede. Det gjelder også fienden. Rambukken river mur og bygninger raskt.
+
 **Samlingspunkt:** Velg en bygning som trener enheter og trykk på kartet. Nye enheter går dit. Står punktet på en ressurs eller gård, begynner nye arbeidere å jobbe der med en gang. Trykk på bygningen igjen for å fjerne punktet.
 
 **Fienden** samler, bygger hus, leveringsplasser og gårder, går opp i føydaltid, bygger skytebane, stall og tårn, og trener de soldatene som slår det du har. Den angriper i bølger som blir større hver gang, forsvarer basen sin, og arbeiderne slår tilbake mot små angrep hvis den ikke har soldater hjemme.
 | Vanskelighetsgrad | Samlefart | Første angrep | Første bølge | Annet |
 |---|---|---|---|---|
-| Lett | 80 % | ca. 9:00 | 3 soldater | ingen stall, tårn eller borgtid |
-| Normal | 100 % | ca. 7:00 | 5 soldater | 1 tårn, borgtid og 1 borg |
-| Vanskelig | 120 % | ca. 5:00 | 7 soldater | 2 brakker, 2 tårn, borgtid og 1 borg |
+| Lett | 80 % | ca. 9:00 | 3 soldater | ingen stall, tårn, mur eller borgtid |
+| Normal | 100 % | ca. 7:00 | 5 soldater | 1 tårn, mur mot deg med én port, borgtid, 1 borg, opptil 2 rambukker |
+| Vanskelig | 120 % | ca. 5:00 | 7 soldater | 2 brakker, 2 tårn, mur rundt hele basen med 4 porter (steinmur i føydaltid), borgtid, 1 borg, opptil 3 rambukker |
 
 Fienden forsker økonomi, smie og enhetsoppgraderinger når den har nok folk eller soldater av typen det gjelder.
 
@@ -84,7 +93,7 @@ Fienden forsker økonomi, smie og enhetsoppgraderinger når den har nok folk ell
 | Velg alle av samme type på skjermen | Dobbelttrykk | Dobbeltklikk |
 | Flytte kartet | Dra, eller trykk/dra på minikartet | Samme |
 | Zoom | Knip | Musehjul |
-| Bygge | Velg arbeidere → **Bygg** → velg bygning. Byggeplassen følger midten av skjermen (dra kartet) eller stedet du trykker, og hopper til nærmeste ledige plass. Trykk **Plasser**. | Samme |
+| Bygge | Velg arbeidere → **Bygg** → velg side (økonomi, militært, forsvar) og bygning. Byggeplassen følger midten av skjermen (dra kartet) eller stedet du trykker, og hopper til nærmeste ledige plass. Trykk **Plasser**. | Samme |
 | Trene / forske | Trykk på bygningen, så på enheten eller føydaltid. **Avbryt** gir pengene tilbake. | Samme |
 | Samlingspunkt | Velg en bygning som trener, trykk på kartet | Samme |
 | Dyrke gård | Velg arbeider, trykk på gården | Samme |
@@ -99,11 +108,11 @@ Fienden forsker økonomi, smie og enhetsoppgraderinger når den har nok folk ell
 4. ~~Fiende-AI~~ (0.3)
 5. ~~Leveringsplasser, gårder, samlingspunkt, føydaltid, skytebane, stall, tårn, spydmann, speider, ridder~~ (0.4)
 6. ~~Fog of war, smie, borgtid, borg, økonomioppgraderinger~~ (0.5)
-7. Mur og port (0.6)
+7. ~~Mur, port, gjennombrudd, verksted og rambukk~~ (0.6)
 
 ## Filer
 - `scripts/defs.gd` – alle tall: priser, liv, angrep, byggetid, vanskelighetsgrader
-- `scripts/map.gd` – rutenett, kartgenerering, ressurser, stifinning (AStarGrid2D) og tegning i biter
+- `scripts/map.gd` – rutenett, kartgenerering, ressurser, stifinning (AStarGrid2D: grunnkart, ett per lag der egne porter er åpne, og et gjennombruddskart per lag) og tegning i biter
 - `scripts/unit.gd` – felles for alle enheter: bevegelse, angrep, liv, død
 - `scripts/worker.gd` – arbeideren: samle, levere, bygge
 - `scripts/building.gd` – bygninger: byggeplass, trening, liv
@@ -112,7 +121,7 @@ Fienden forsker økonomi, smie og enhetsoppgraderinger når den har nok folk ell
 - `scripts/fog.gd` – fog of war: hva hvert lag har sett og ser nå, og tåkebildet
 - `scripts/main.gd` – kamera, berøring, valg, ordre, bygging, seier/tap
 - `scripts/hud.gd` – ressurslinje, minikart, panelet nederst, menyer
-- `tests/smoke.gd` – testen som kjøres ved hver bygging (del A: alle funksjoner, del B: AI mot AI på normal med fog of war, del C: fog of war av)
+- `tests/smoke.gd` – testen som kjøres ved hver bygging (del A: alle funksjoner, del B: AI mot AI på normal med fog of war, del C: fog of war av, del D: vanskelig mot normal – mur og porter uten at egne stenges inne)
 - `tools/bench.gd` – ytelsesmåling med 170 enheter i kamp
 
 ## Ytelse

@@ -471,22 +471,46 @@ func _update_bottom() -> void:
 	bottom.visible = true
 	if main.placing != "":
 		var d: Dictionary = Defs.BUILDINGS[main.placing]
+		if main.is_placing_wall():
+			var n := 0
+			for item in main.wall_preview():
+				if item[1]:
+					n += 1
+			var cost: Dictionary = main._times(d.cost, n)
+			if main.wall_start.x < 0:
+				info.text = "%s: trykk der muren skal starte" % d.name
+			elif main.wall_end.x < 0:
+				info.text = "%s: trykk der muren skal slutte\n(eller dra kartet) – %d ruter, %s" % [d.name, n, Defs.cost_text(cost)]
+			else:
+				info.text = "%s: %d ruter, %s\nTrykk på nytt for å flytte sluttpunktet" % [d.name, n, Defs.cost_text(cost)]
+			var ready_wall: bool = main.wall_start.x >= 0 and n > 0 and me.can_afford(cost)
+			_set_buttons([["Plasser", main.confirm_placing, ready_wall], ["Start på nytt", main.restart_wall, main.wall_start.x >= 0], ["Avbryt", main.cancel_placing, true]])
+			return
 		var ok: bool = main.map.can_place(main.place_cell, d.size)
-		info.text = "Plasser %s\nDra kartet eller trykk der den skal stå" % d.name.to_lower()
+		if main.is_placing_gate():
+			var w = main.walls.get(main.place_cell)
+			ok = ok or (w != null and w.player == me and not w.is_gate())
+			info.text = "Plasser port\nTrykk på muren der porten skal stå"
+		else:
+			info.text = "Plasser %s\nDra kartet eller trykk der den skal stå" % d.name.to_lower()
 		_set_buttons([["Plasser", main.confirm_placing, ok], ["Avbryt", main.cancel_placing, true]])
 		return
 	if not sel.is_empty():
 		var workers: Array[Unit] = main.selected_workers()
 		if not workers.is_empty() and main.build_menu:
-			var mil: bool = main.build_page == 1
-			info.text = "Bygg – %s\n%d arbeider%s" % ["militært" if mil else "økonomi", workers.size(), "e" if workers.size() > 1 else ""]
+			var page: int = main.build_page
+			info.text = "Bygg – %s\n%d arbeider%s" % [Defs.BUILD_PAGES[page][0].to_lower(), workers.size(), "e" if workers.size() > 1 else ""]
 			var list: Array = []
-			for t: String in (Defs.BUILD_MIL if mil else Defs.BUILD_ECO):
+			for t: String in Defs.BUILD_PAGES[page][1]:
 				var d: Dictionary = Defs.BUILDINGS[t]
 				var why := me.build_block_reason(t)
 				var line := Defs.cost_text(d.cost) if why == "" else why
+				if why == "" and d.get("wall", false) and not d.get("gate", false):
+					line += " per rute"
 				list.append(["%s\n%s" % [d.name, line], main.start_placing.bind(t), why == "" and me.can_afford(d.cost)])
-			list.append(["Økonomi" if mil else "Militært", main.open_build_menu.bind(true, 0 if mil else 1), true])
+			for k in Defs.BUILD_PAGES.size():
+				if k != page:
+					list.append([Defs.BUILD_PAGES[k][0], main.open_build_menu.bind(true, k), true])
 			list.append(["Tilbake", main.open_build_menu.bind(false), true])
 			_set_buttons(list)
 			return
@@ -523,6 +547,8 @@ func _update_bottom() -> void:
 			for k: String in b.def.drop:
 				names.append(Defs.RES_NAMES[k].to_lower())
 			text += "\nLeveringsplass for " + " og ".join(names)
+		elif b.is_gate():
+			text += "\n%s" % ("Låst – ingen slipper gjennom" if b.locked else "Åpen for dine egne, stengt for fienden")
 		elif b.def.has("atk"):
 			var n: int = b.def.get("arrows", 1)
 			text += "\nSkyter %s innen %d ruter" % ["fiender" if n == 1 else "%d piler om gangen" % n, int(b.def.range)]
@@ -556,6 +582,8 @@ func _update_bottom() -> void:
 			list.append(["%s\n%s" % [label, line], b.train.bind(u), why == ""])
 		if not b.queue.is_empty():
 			list.append(["Avbryt", b.cancel_last, true])
+		if b.is_gate() and b.complete:
+			list.append(["Lås opp" if b.locked else "Lås", b.set_locked.bind(not b.locked), true])
 		list.append(["Fjern valg", main.clear_selection, true])
 		_set_buttons(list)
 		return

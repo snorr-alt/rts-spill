@@ -50,6 +50,7 @@ func _process(delta: float) -> void:
 	_remember_enemies()
 	_economy()
 	_build()
+	_walls()
 	_research()
 	_military()
 	_defend()
@@ -123,12 +124,16 @@ func _economy() -> void:
 
 
 ## Sparer den mat til føydaltid? Da trener den verken arbeidere eller soldater som koster mat.
+## Bare maten holdes igjen (mangler den gull, hjelper det ikke å la være å bruke mat),
+## og aldri når basen nylig er angrepet – da går forsvaret først.
 func _saving_for_age() -> bool:
+	if main.game_time - _threat_t < 30.0:
+		return false
 	var w := player.count_units("worker")
 	if player.age == 0 and not player.researching("feudal"):
 		return w >= diff.feudal_workers and player.res.food < 500
 	if player.age == 1 and diff.castle_age and not player.researching("castle") and player.tech_block_reason("castle") == "":
-		return w >= diff.workers - 2 and (player.res.food < 800 or player.res.gold < 200)
+		return w >= diff.workers - 2 and player.res.food < 800
 	return false
 
 
@@ -151,9 +156,10 @@ func _build() -> void:
 	var town := player.town()
 	if town == null:
 		return
+	# Uferdig mur teller ikke – den bygges ved siden av alt annet
 	var unfinished := 0
 	for b in player.buildings:
-		if not b.complete:
+		if not b.complete and not b.is_wall():
 			unfinished += 1
 	# Hus før det blir fullt
 	var room := player.pop_cap() - player.pop_with_queue()
@@ -208,6 +214,9 @@ func _build() -> void:
 		return
 	if player.age >= 2 and player.count_buildings("castle") < diff.castles and player.can_afford(Defs.BUILDINGS.castle.cost):
 		_place("castle", 4)
+		return
+	if player.age >= 2 and diff.rams > 0 and player.count_buildings("workshop") == 0 and player.can_afford(Defs.BUILDINGS.workshop.cost):
+		_place("workshop", 2)
 		return
 	# Har den mye ubrukte ressurser, bygger den én brakke ekstra (ikke på lett)
 	if diff.name != "Lett" and barracks < diff.barracks + 1 and player.res.food > 500 and player.res.gold > 300 and player.res.wood > 300:
@@ -362,8 +371,14 @@ func _pick_builders(n: int, near: Vector2) -> Array:
 
 # ---------------------------------------------------------------- hær
 
+var _mil_started := false
+
+
 func _military() -> void:
-	if player.count_units("worker") < diff.mil_workers:
+	# Når den først har begynt med soldater, fortsetter den – også om den mister arbeidere
+	if player.count_units("worker") >= diff.mil_workers:
+		_mil_started = true
+	if not _mil_started and main.game_time - _threat_t > 30.0:
 		return
 	# Ikke bygg opp en større hær enn neste bølge pluss en liten hjemmestyrke
 	var army := player.military().size()
@@ -386,6 +401,8 @@ func _military() -> void:
 		var best_w := -INF
 		for u: String in b.def.trains:
 			if Defs.is_tech(u) or not b.can_train(u):
+				continue
+			if u == "ram" and player.count_units("ram") >= diff.rams:
 				continue
 			var w: float = want.get(u, 1.0) + randf() * 0.6
 			if w > best_w:
@@ -416,7 +433,138 @@ func _unit_wants() -> Dictionary:
 		"archer": 1.0 + 2.5 * inf / total,
 		"scout": 0.3 + 1.5 * arch / total,
 		"knight": 0.8 + 2.5 * arch / total,
+		"ram": 2.0 if _enemy_walls_known() else 0.8,
 	}
+
+
+func _enemy_walls_known() -> bool:
+	for p in main.players:
+		if p == player:
+			continue
+		for b in p.buildings:
+			if (b.is_wall() or b.type in ["castle", "tower"]) and main.fog.building_known(player.team, b):
+				return true
+	return false
+
+
+# ---------------------------------------------------------------- mur
+
+## Mur rundt basen. «ring» (vanskelig): en firkant rundt rådhuset med en port på hver side.
+## «front» (normal): bare de sidene som vender mot fienden, med én port. Bygges litt om gangen,
+## ødelagte biter bygges opp igjen, og på vanskelig byttes palisaden ut med stein i føydaltid.
+const WALL_RADIUS := 11
+var wall_plan: Array[Vector2i] = []
+var gate_plan: Array[Vector2i] = []
+var _wall_t := 0.0
+
+
+func _walls() -> void:
+	if diff.walls == "none":
+		return
+	var town := player.town()
+	if town == null:
+		return
+	_wall_t -= 1.0
+	if _wall_t > 0.0:
+		return
+	_wall_t = 4.0
+	if wall_plan.is_empty() and gate_plan.is_empty():
+		if main.game_time < 150.0 or player.count_buildings("house", false) < 2:
+			return
+		_plan_walls(town)
+	var pending: Array[Building] = []
+	for b in player.buildings:
+		if b.is_wall() and not b.complete:
+			pending.append(b)
+	# Står det uferdig mur uten noen som bygger, sendes to arbeidere dit
+	if not pending.is_empty():
+		var busy := false
+		for u in player.workers():
+			if (u as Worker).is_building() and u.target_building != null and is_instance_valid(u.target_building) and u.target_building.is_wall():
+				busy = true
+				break
+		if not busy:
+			for wk in _pick_builders(2, pending[0].center()):
+				(wk as Worker).cmd_build(pending[0])
+	if pending.size() > 12:
+		return
+	var placed: Array[Building] = []
+	for c in gate_plan:
+		if placed.size() >= 2:
+			break
+		var w = main.walls.get(c)
+		if (w == null or not w.is_gate()) and player.can_afford(Defs.BUILDINGS.gate.cost) and (w != null or main.map.can_place(c, 1)):
+			var g: Building = main.place_gate(player, c, [])
+			if g != null:
+				placed.append(g)
+	var stone_ok: bool = player.age >= 1 and player.res.stone >= 150
+	for c in wall_plan:
+		if placed.size() >= 10:
+			break
+		if main.walls.has(c) or not main.map.can_place(c, 1):
+			continue
+		var t := "stonewall" if stone_ok else "palisade"
+		if not player.can_afford(Defs.BUILDINGS[t].cost):
+			break
+		var w := main.place_building(player, t, c, [])
+		if w != null:
+			placed.append(w)
+	# Vanskelig: bytt palisade med steinmur når den har stein
+	if diff.walls == "ring" and stone_ok and placed.is_empty():
+		var swapped := 0
+		for c in wall_plan:
+			var w = main.walls.get(c)
+			if w != null and w.type == "palisade" and w.complete and swapped < 6 and player.res.stone >= 60:
+				w.silent = true
+				w.die()
+				var s: Building = main.place_building(player, "stonewall", c, [])
+				if s != null:
+					placed.append(s)
+					swapped += 1
+	if placed.is_empty():
+		return
+	for wk in _pick_builders(2, placed[0].center()):
+		(wk as Worker).cmd_build(placed[0])
+
+
+func _plan_walls(town: Building) -> void:
+	var c0 := town.cell + Vector2i(1, 1)
+	var enemy_dir := Vector2(main.map.bases[1 - player.team] - town.cell).normalized()
+	var r := WALL_RADIUS
+	var ring: Array[Vector2i] = []
+	for y in range(-r, r + 1):
+		for x in range(-r, r + 1):
+			if maxi(absi(x), absi(y)) != r:
+				continue
+			var off := Vector2(x, y)
+			if diff.walls == "front" and off.normalized().dot(enemy_dir) < 0.35:
+				continue
+			var c := c0 + Vector2i(x, y)
+			if c.x < 2 or c.y < 2 or c.x >= GameMap.W - 2 or c.y >= GameMap.H - 2:
+				continue
+			ring.append(c)
+	# Porter: midt på hver side (ring) eller rett mot fienden (front)
+	var gate_spots: Array[Vector2] = []
+	if diff.walls == "ring":
+		gate_spots = [Vector2(r, 0), Vector2(-r, 0), Vector2(0, r), Vector2(0, -r)]
+	else:
+		gate_spots = [enemy_dir * r]
+	for gs in gate_spots:
+		var best := Vector2i(-1, -1)
+		var best_d := INF
+		for c in ring:
+			if not main.map.can_place(c, 1):
+				continue
+			var d := Vector2(c - c0).distance_to(gs)
+			if d < best_d:
+				best_d = d
+				best = c
+		if best.x >= 0:
+			gate_plan.append(best)
+			ring.erase(best)
+	for c in ring:
+		if main.map.can_place(c, 1):
+			wall_plan.append(c)
 
 
 func _defend() -> void:
@@ -503,7 +651,7 @@ func _enemy_target(from: Vector2) -> Vector2:
 		if p == player:
 			continue
 		for b in p.buildings:
-			if not fog.building_known(player.team, b):
+			if b.is_wall() or not fog.building_known(player.team, b):
 				continue
 			var d := from.distance_to(b.center()) * (0.6 if b.type == "town" else 1.0)
 			if d < best_d:

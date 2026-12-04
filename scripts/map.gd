@@ -23,7 +23,17 @@ const NAMES := {T.TREE: "Tre", T.BERRY: "Bærbusk", T.GOLD: "Gullgruve", T.STONE
 var tiles := PackedByteArray()
 var amount := PackedInt32Array()
 var shade := PackedFloat32Array()
+## Stifinning. «astar» er grunnkartet der alt som står i veien er stengt (brukes til å
+## plassere bygninger). Hvert lag har i tillegg sitt eget kart der lagets egne porter er åpne,
+## og et «gjennombruddskart» der fiendens mur og porter regnes som åpne – det brukes til å
+## finne hvilken mur soldatene må hugge seg gjennom når det ikke finnes noen vei rundt.
 var astar := AStarGrid2D.new()
+var grids: Array[AStarGrid2D] = []
+var breach_grids: Array[AStarGrid2D] = []
+var _bsolid := PackedByteArray()  # en vanlig bygning står her
+var _wall_team := PackedInt32Array()  # -1 = ingen mur, ellers laget som eier muren/porten
+var _gate := PackedByteArray()  # 0 = ikke port, 1 = åpen port, 2 = låst port
+var _wall_weight := PackedFloat32Array()  # hvor «dyrt» det er å hugge seg gjennom (liv)
 ## Øvre venstre rute for rådhuset til hvert lag
 var bases: Array[Vector2i] = []
 
@@ -112,16 +122,93 @@ func generate(seed_value: int) -> void:
 	for i in W * H:
 		amount[i] = AMOUNT.get(tiles[i], 0)
 
-	astar.region = Rect2i(0, 0, W, H)
-	astar.cell_size = Vector2(TILE, TILE)
-	astar.offset = Vector2(TILE, TILE) * 0.5
-	astar.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
-	astar.update()
+	_bsolid.resize(W * H)
+	_bsolid.fill(0)
+	_wall_team.resize(W * H)
+	_wall_team.fill(-1)
+	_gate.resize(W * H)
+	_gate.fill(0)
+	_wall_weight.resize(W * H)
+	_wall_weight.fill(1.0)
+	grids.clear()
+	breach_grids.clear()
+	for g in [astar]:
+		_setup_grid(g)
+	for t in 2:
+		var g := AStarGrid2D.new()
+		_setup_grid(g)
+		grids.append(g)
+		var b := AStarGrid2D.new()
+		_setup_grid(b)
+		breach_grids.append(b)
 	for y in H:
 		for x in W:
 			if tiles[y * W + x] != T.GRASS:
-				astar.set_point_solid(Vector2i(x, y), true)
+				for g in _all_grids():
+					g.set_point_solid(Vector2i(x, y), true)
 	_make_chunks()
+
+
+func _setup_grid(g: AStarGrid2D) -> void:
+	g.region = Rect2i(0, 0, W, H)
+	g.cell_size = Vector2(TILE, TILE)
+	g.offset = Vector2(TILE, TILE) * 0.5
+	g.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
+	g.update()
+
+
+func _all_grids() -> Array[AStarGrid2D]:
+	var out: Array[AStarGrid2D] = [astar]
+	out.append_array(grids)
+	out.append_array(breach_grids)
+	return out
+
+
+## Velg kart: lag -1 = grunnkartet, ellers lagets eget (eller gjennombruddskartet)
+func grid(team: int, breach := false) -> AStarGrid2D:
+	if team < 0:
+		return astar
+	return breach_grids[team] if breach else grids[team]
+
+
+## Regn ut på nytt om en rute er stengt i hvert av kartene
+func _update_cell(c: Vector2i) -> void:
+	var i := c.y * W + c.x
+	var fixed := tiles[i] != T.GRASS or _bsolid[i] != 0
+	var wt := _wall_team[i]
+	var wall := wt >= 0
+	astar.set_point_solid(c, fixed or wall)
+	for t in 2:
+		var own_open := wall and wt == t and _gate[i] == 1
+		grids[t].set_point_solid(c, fixed or (wall and not own_open))
+		breach_grids[t].set_point_solid(c, fixed or (wall and wt == t and not own_open))
+		# Fiendens mur er åpen i gjennombruddskartet, men koster etter hvor sterk den er,
+		# så soldatene velger det svakeste stedet (palisade framfor steinmur og port)
+		breach_grids[t].set_point_weight_scale(c, _wall_weight[i] if wall and wt != t else 1.0)
+	tile_changed.emit(c)
+
+
+## Mur eller port på en rute. gate: 0 = mur, 1 = åpen port, 2 = låst port.
+## hp: murens liv, brukt til å velge det svakeste stedet for gjennombrudd.
+func set_wall(c: Vector2i, team: int, gate: int, hp := 250.0) -> void:
+	if not _in(c):
+		return
+	_wall_team[c.y * W + c.x] = team
+	_gate[c.y * W + c.x] = gate
+	_wall_weight[c.y * W + c.x] = 1.0 + hp / 50.0
+	_update_cell(c)
+
+
+func clear_wall(c: Vector2i) -> void:
+	if not _in(c):
+		return
+	_wall_team[c.y * W + c.x] = -1
+	_gate[c.y * W + c.x] = 0
+	_update_cell(c)
+
+
+func wall_team_at(c: Vector2i) -> int:
+	return _wall_team[c.y * W + c.x] if _in(c) else -1
 
 
 func _mirror(c: Vector2i) -> Vector2i:
@@ -283,14 +370,15 @@ func amount_at(c: Vector2i) -> int:
 	return amount[c.y * W + c.x] if _in(c) else 0
 
 
-func is_walkable(c: Vector2i) -> bool:
-	return _in(c) and not astar.is_point_solid(c)
+func is_walkable(c: Vector2i, team := -1, breach := false) -> bool:
+	return _in(c) and not grid(team, breach).is_point_solid(c)
 
 
+## En vanlig bygning (ikke mur) kommer eller forsvinner
 func set_solid(c: Vector2i, solid: bool) -> void:
 	if _in(c):
-		astar.set_point_solid(c, solid)
-		tile_changed.emit(c)
+		_bsolid[c.y * W + c.x] = 1 if solid else 0
+		_update_cell(c)
 
 
 ## Kan en bygning på `size` x `size` ruter stå med øvre venstre hjørne i `c`?
@@ -313,9 +401,8 @@ func take(c: Vector2i) -> int:
 	amount[i] -= 1
 	if amount[i] <= 0:
 		tiles[i] = T.GRASS
-		astar.set_point_solid(c, false)
 		_redraw_at(c)
-		tile_changed.emit(c)
+		_update_cell(c)
 	elif amount[i] % 10 == 0:
 		_redraw_at(c)
 	return 1
@@ -323,26 +410,26 @@ func take(c: Vector2i) -> int:
 
 # ------------------------------------------------------------------ stifinning
 
-func path_between(from_cell: Vector2i, to_cell: Vector2i) -> PackedVector2Array:
-	if not is_walkable(from_cell) or not is_walkable(to_cell):
+func path_between(from_cell: Vector2i, to_cell: Vector2i, team := -1, breach := false) -> PackedVector2Array:
+	if not is_walkable(from_cell, team, breach) or not is_walkable(to_cell, team, breach):
 		return PackedVector2Array()
-	return astar.get_point_path(from_cell, to_cell)
+	return grid(team, breach).get_point_path(from_cell, to_cell)
 
 
 ## Sti til en av rutene rundt et rektangel (en bygning). Prøver de nærmeste rutene først.
-func path_to_rect(from_cell: Vector2i, r: Rect2i) -> PackedVector2Array:
+func path_to_rect(from_cell: Vector2i, r: Rect2i, team := -1) -> PackedVector2Array:
 	var ring: Array[Vector2i] = []
 	for y in range(r.position.y - 1, r.end.y + 1):
 		for x in range(r.position.x - 1, r.end.x + 1):
 			var c := Vector2i(x, y)
-			if not r.has_point(c) and is_walkable(c):
+			if not r.has_point(c) and is_walkable(c, team):
 				ring.append(c)
 	if ring.is_empty():
 		return PackedVector2Array()
 	var fc := Vector2(from_cell)
 	ring.sort_custom(func(p: Vector2i, q: Vector2i) -> bool: return fc.distance_squared_to(Vector2(p)) < fc.distance_squared_to(Vector2(q)))
 	for k in mini(4, ring.size()):
-		var path := path_between(from_cell, ring[k])
+		var path := path_between(from_cell, ring[k], team)
 		if not path.is_empty():
 			return path
 	return PackedVector2Array()
@@ -351,8 +438,8 @@ func path_to_rect(from_cell: Vector2i, r: Rect2i) -> PackedVector2Array:
 ## Bredde-først-søk over gangbare ruter fra `start`. Finner nærmeste gangbare rute som ligger
 ## inntil en rute der `is_target` er sann. Gir {"goal": rute å stå på, "target": målruta}.
 ## Bruker gjenbrukte pakkede tabeller, så det er raskt nok til å kjøres ofte.
-func nearest_adjacent(start: Vector2i, is_target: Callable, max_nodes := 6000) -> Dictionary:
-	if not is_walkable(start):
+func nearest_adjacent(start: Vector2i, is_target: Callable, max_nodes := 6000, team := -1) -> Dictionary:
+	if not is_walkable(start, team):
 		return {}
 	_visit_gen += 1
 	var gen := _visit_gen
@@ -371,13 +458,13 @@ func nearest_adjacent(start: Vector2i, is_target: Callable, max_nodes := 6000) -
 				return {"goal": c, "target": nb}
 		for d in N8:
 			var nb := c + d
-			if not is_walkable(nb):
+			if not is_walkable(nb, team):
 				continue
 			var ni := nb.y * W + nb.x
 			if _visit[ni] == gen:
 				continue
 			# Ikke skjær hjørner mellom to solide ruter
-			if d.x != 0 and d.y != 0 and (not is_walkable(c + Vector2i(d.x, 0)) or not is_walkable(c + Vector2i(0, d.y))):
+			if d.x != 0 and d.y != 0 and (not is_walkable(c + Vector2i(d.x, 0), team) or not is_walkable(c + Vector2i(0, d.y), team)):
 				continue
 			_visit[ni] = gen
 			_queue[tail] = ni
@@ -387,8 +474,9 @@ func nearest_adjacent(start: Vector2i, is_target: Callable, max_nodes := 6000) -
 
 ## Som nearest_adjacent, men leter etter en bestemt ressurstype. Raskere fordi den sjekker
 ## tabellen direkte i stedet for å kalle en funksjon for hver nabo.
-func nearest_adjacent_tile(start: Vector2i, tile_type: int, max_nodes := 6000) -> Dictionary:
-	if not is_walkable(start):
+func nearest_adjacent_tile(start: Vector2i, tile_type: int, max_nodes := 6000, team := -1) -> Dictionary:
+	var g := grid(team)
+	if not is_walkable(start, team):
 		return {}
 	_visit_gen += 1
 	var gen := _visit_gen
@@ -410,9 +498,9 @@ func nearest_adjacent_tile(start: Vector2i, tile_type: int, max_nodes := 6000) -
 			var ni := ny * W + nx
 			if tiles[ni] == tile_type:
 				return {"goal": Vector2i(cx, cy), "target": Vector2i(nx, ny)}
-			if _visit[ni] == gen or astar.is_point_solid(Vector2i(nx, ny)):
+			if _visit[ni] == gen or g.is_point_solid(Vector2i(nx, ny)):
 				continue
-			if d.x != 0 and d.y != 0 and (astar.is_point_solid(Vector2i(nx, cy)) or astar.is_point_solid(Vector2i(cx, ny))):
+			if d.x != 0 and d.y != 0 and (g.is_point_solid(Vector2i(nx, cy)) or g.is_point_solid(Vector2i(cx, ny))):
 				continue
 			_visit[ni] = gen
 			_queue[tail] = ni
@@ -421,13 +509,13 @@ func nearest_adjacent_tile(start: Vector2i, tile_type: int, max_nodes := 6000) -
 
 
 ## Nærmeste gangbare rute til `c` (brukes når noen trykker på en solid rute eller havner fast).
-func nearest_walkable(c: Vector2i) -> Vector2i:
-	if is_walkable(c):
+func nearest_walkable(c: Vector2i, team := -1) -> Vector2i:
+	if is_walkable(c, team):
 		return c
 	for r in range(1, 14):
 		for y in range(-r, r + 1):
 			for x in range(-r, r + 1):
-				if maxi(absi(x), absi(y)) == r and is_walkable(c + Vector2i(x, y)):
+				if maxi(absi(x), absi(y)) == r and is_walkable(c + Vector2i(x, y), team):
 					return c + Vector2i(x, y)
 	return c
 

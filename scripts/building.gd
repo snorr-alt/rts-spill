@@ -24,6 +24,9 @@ var rally := Vector2.INF
 ## Gården: mat igjen, arbeideren som jobber der, og hvor langt den har kommet med å så på nytt
 var food := 0
 var farmer: Node2D = null
+var locked := false  # porten er låst
+var silent := false  # fjernes uten melding (muren som blir til port)
+var _wall_sig := Vector3(-1, -1, -1)
 var sow_progress := 0.0  # 0–1 mens en tom gård sås på nytt
 ## Hvor mye som er levert her (leveringsplasser)
 var received := 0
@@ -48,10 +51,28 @@ func setup(m: Node, p: Player, t: String, c: Vector2i, built: bool) -> void:
 	progress = 1.0 if built else 0.0
 	hp = max_hp if built else maxf(1.0, max_hp * 0.05)
 	food = p.farm_food() if t == "farm" else 0
-	if not is_walkable():
+	if is_wall():
+		map.set_wall(c, p.team, (2 if locked else 1) if is_gate() else 0, def.hp / def.get("damage_taken", 1.0))
+		main.redraw_walls_around(c)
+	elif not is_walkable():
 		for y in size:
 			for x in size:
 				map.set_solid(c + Vector2i(x, y), true)
+
+
+func is_wall() -> bool:
+	return def.get("wall", false)
+
+
+func is_gate() -> bool:
+	return def.get("gate", false)
+
+
+## Låst port slipper heller ikke egne enheter gjennom
+func set_locked(on: bool) -> void:
+	locked = on
+	map.set_wall(cell, player.team, 2 if locked else 1, def.hp / def.get("damage_taken", 1.0))
+	_redraw_t = 0.0
 
 
 func is_walkable() -> bool:
@@ -110,6 +131,7 @@ func build(delta: float) -> bool:
 	if progress >= 1.0:
 		complete = true
 		player.stats.built += 1
+		player.stats.built_types[type] = player.stats.built_types.get(type, 0) + 1
 		main.on_building_complete(self)
 		return true
 	return false
@@ -207,7 +229,10 @@ func die() -> void:
 	if dead:
 		return
 	dead = true
-	if not is_walkable():
+	if is_wall():
+		map.clear_wall(cell)
+		main.redraw_walls_around(cell)
+	elif not is_walkable():
 		for y in size:
 			for x in size:
 				map.set_solid(cell + Vector2i(x, y), false)
@@ -235,6 +260,13 @@ func _process(delta: float) -> void:
 					main.spawn_unit(player, id, self)
 	if def.has("atk") and complete:
 		_tower(delta)
+	# Mur (ikke port) tegnes bare på nytt når noe faktisk har endret seg – det kan være mange av dem
+	if is_wall() and not is_gate():
+		var sig := Vector3(hp, progress, 1.0 if selected else 0.0)
+		if sig != _wall_sig or _flash > 0.0:
+			_wall_sig = sig
+			queue_redraw()
+		return
 	# Tegn på nytt bare når noe kan ha endret seg, og bare når bygningen er på skjermen
 	_redraw_t -= delta
 	if (_redraw_t <= 0.0 or _flash > 0.0) and main.view_rect.intersects(world_rect()):
@@ -273,7 +305,9 @@ func _tower(delta: float) -> void:
 func _draw() -> void:
 	var s := float(size * GameMap.TILE)
 	var team_col := player.color
-	if not complete:
+	if is_wall():
+		_draw_wall(s, team_col)
+	elif not complete:
 		_draw_site(s)
 	else:
 		match type:
@@ -301,6 +335,8 @@ func _draw() -> void:
 				_draw_smithy(s, team_col)
 			"castle":
 				_draw_castle(s, team_col)
+			"workshop":
+				_draw_workshop(s, team_col)
 	if _flash > 0.0:
 		draw_rect(Rect2(0, 0, s, s), Color(1, 0.3, 0.2, _flash * 2.0))
 	if selected:
@@ -524,3 +560,88 @@ func _draw_castle(s: float, col: Color) -> void:
 	draw_rect(Rect2(s * 0.5 - 12, s - 34, 24, 30), Color(0.20, 0.13, 0.08))
 	draw_arc(Vector2(s * 0.5, s - 34), 12.0, PI, TAU, 12, Color(0.20, 0.13, 0.08), 3.0)
 	_flag(Vector2(s * 0.5, 0), col)
+
+
+
+## Mur og port: en stolpe i midten og en bit mot hver nabo som også er mur (eller port) fra
+## samme lag, så muren ser sammenhengende ut. Byggeplasser tegnes gjennomsiktige.
+func _draw_wall(s: float, col: Color) -> void:
+	var stone := type == "stonewall"
+	var main_col := Color(0.62, 0.60, 0.56) if stone else Color(0.55, 0.38, 0.20)
+	var dark := main_col.darkened(0.35)
+	var a := 1.0 if complete else 0.25 + 0.6 * progress
+	main_col.a = a
+	dark.a = a
+	var c := Vector2(s, s) * 0.5
+	var thick := 14.0 if stone else 9.0
+	for d: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1), Vector2i(1, 1), Vector2i(-1, 1), Vector2i(1, -1), Vector2i(-1, -1)]:
+		if map.wall_team_at(cell + d) != player.team:
+			continue
+		# Skrå bit bare når de rette naboene ikke allerede binder sammen
+		if d.x != 0 and d.y != 0 and (map.wall_team_at(cell + Vector2i(d.x, 0)) == player.team or map.wall_team_at(cell + Vector2i(0, d.y)) == player.team):
+			continue
+		var end := c + Vector2(d) * s * 0.55
+		draw_line(c + Vector2(2, 4), end + Vector2(2, 4), Color(0, 0, 0, 0.25 * a), thick)
+		draw_line(c, end, main_col, thick)
+		draw_line(c + Vector2(0, -thick * 0.5), end + Vector2(0, -thick * 0.5), dark, 1.5)
+	if is_gate():
+		_draw_gate_body(s, col, a)
+		return
+	if stone:
+		draw_rect(Rect2(c - Vector2(9, 11), Vector2(18, 20)), main_col)
+		draw_rect(Rect2(c - Vector2(9, 11), Vector2(18, 20)), dark, false, 1.5)
+		draw_rect(Rect2(c - Vector2(9, 15), Vector2(5, 5)), main_col)
+		draw_rect(Rect2(c + Vector2(4, -15), Vector2(5, 5)), main_col)
+	else:
+		# Spisse stokker
+		for k in 3:
+			var x := c.x - 6 + k * 6
+			draw_rect(Rect2(x - 2.5, c.y - 10, 5, 16), main_col)
+			draw_colored_polygon(PackedVector2Array([Vector2(x - 2.5, c.y - 10), Vector2(x, c.y - 15), Vector2(x + 2.5, c.y - 10)]), main_col)
+	draw_rect(Rect2(c.x - 8, c.y + 3, 16, 3), Color(col, a))
+
+
+func _draw_gate_body(s: float, col: Color, a: float) -> void:
+	var c := Vector2(s, s) * 0.5
+	var post := Color(0.45, 0.43, 0.40, a)
+	draw_rect(Rect2(1, 2, 7, s - 4), post)
+	draw_rect(Rect2(s - 8, 2, 7, s - 4), post)
+	draw_rect(Rect2(0, -2, s, 6), Color(col, a))
+	var open := complete and not locked and _friend_near()
+	if open:
+		# Åpen: dørene er slått til sidene
+		draw_line(Vector2(8, 4), Vector2(11, s - 4), Color(0.40, 0.25, 0.12, a), 3.0)
+		draw_line(Vector2(s - 8, 4), Vector2(s - 11, s - 4), Color(0.40, 0.25, 0.12, a), 3.0)
+	else:
+		draw_rect(Rect2(8, 4, s - 16, s - 8), Color(0.42, 0.27, 0.13, a))
+		draw_line(Vector2(c.x, 4), Vector2(c.x, s - 4), Color(0.25, 0.15, 0.07, a), 1.5)
+		if locked:
+			draw_rect(Rect2(c - Vector2(4, 2), Vector2(8, 7)), Color(0.85, 0.75, 0.2, a))
+			draw_arc(c - Vector2(0, 2), 3.0, PI, TAU, 8, Color(0.85, 0.75, 0.2, a), 1.5)
+
+
+## Står en av lagets egne enheter rett ved porten? (da tegnes den åpen)
+func _friend_near() -> bool:
+	var c := center()
+	for u in player.units:
+		if u.position.distance_squared_to(c) < 1600.0:
+			return true
+	return false
+
+
+func _draw_workshop(s: float, col: Color) -> void:
+	var r := Rect2(2, 16, s - 4, s - 20)
+	_shadow(r)
+	draw_rect(r, Color(0.58, 0.44, 0.28))
+	draw_rect(r, Color(0.34, 0.24, 0.14), false, 2.0)
+	_roof(s, 2, 20, Color(0.46, 0.34, 0.22))
+	draw_rect(Rect2(2, 18, s - 4, 4), col)
+	draw_rect(Rect2(s * 0.5 - 18, s - 34, 36, 30), Color(0.25, 0.15, 0.08))
+	# Tannhjul som skilt
+	var g := Vector2(s * 0.5, 36)
+	draw_circle(g, 8.0, Color(0.6, 0.6, 0.62))
+	for k in 8:
+		var d := Vector2.from_angle(k * TAU / 8.0)
+		draw_line(g + d * 7.0, g + d * 11.0, Color(0.6, 0.6, 0.62), 3.0)
+	draw_circle(g, 3.0, Color(0.3, 0.3, 0.3))
+	_flag(Vector2(10, 4), col)

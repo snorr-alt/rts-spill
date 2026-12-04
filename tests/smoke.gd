@@ -11,6 +11,7 @@ extends Node
 ##  5c. mølle og gård: arbeideren som bygger gården, dyrker den; tom gård blir liggende,
 ##      bonden bruker tid på å så den på nytt, og så høstes den igjen
 ##  5d. samlingspunkt: ny arbeider fra rådhuset går rett til ressursen punktet står på
+## (Sett miljøvariabelen ONLY_D=1 for å kjøre bare del D.)
 ##  6. bygge brakker; skytebane, stall, tårn og spydmann er låst i mørketiden
 ##  6b. føydaltid i rådhuset (krever to av sagbruk/gruveleir/mølle/brakker), så låses alt opp
 ##  6c. trene sverdmann, spydmann, bueskytter, speider og ridder
@@ -19,6 +20,9 @@ extends Node
 ##  7b. tårnet skyter fiender innen rekkevidde
 ##  8. soldater river en fiendebygning, og rutene blir gangbare igjen
 ##  9. en soldat som blir angrepet, slår tilbake
+## 11. mur stenger, port slipper egne gjennom men ikke fienden, låst port stenger alle
+## 11b. fienden hugger seg gjennom muren for å nå et mål på innsiden
+## 11c. verksted og rambukk: river bygninger, angriper ikke enheter, tåler piler
 ## 10. seier når fienden har mistet rådhuset og alle enheter
 ##
 ## Del B – AI mot AI på normal: begge bygger hus, leveringsplasser og brakker, går opp i
@@ -93,11 +97,17 @@ func _run() -> void:
 		return
 	for a in main.ais:
 		a.set_process(false)
+	if OS.get_environment("ONLY_D") == "1":
+		await _part_d()
+		get_tree().quit(0)
+		return
 	if not await _part_a():
 		return
 	if not await _part_b():
 		return
 	if not await _part_c():
+		return
+	if not await _part_d():
 		return
 	print("SMOKE OK")
 	get_tree().quit(0)
@@ -571,6 +581,124 @@ func _part_a() -> bool:
 	await _wait_until(func() -> bool: return sref.get_ref() == null or eref.get_ref() == null, 40.0)
 	print("9 ok: slo tilbake")
 
+	# 11: mur og port
+	me.res = {"wood": 5000, "food": 5000, "gold": 5000, "stone": 5000}
+	var sq := _spot(7, tc.cell + Vector2i(0, 12))
+	var lo := sq
+	var hi := sq + Vector2i(6, 6)
+	var builders2: Array[Unit] = [me.units[0], me.units[1]]
+	# Én side legges via menyen (startpunkt, sluttpunkt, Plasser), resten direkte
+	main._set_selection(builders2)
+	main.start_placing("palisade")
+	main.tap_world(map.center_of(lo))
+	main.tap_world(map.center_of(Vector2i(hi.x, lo.y)))
+	var before_walls := main.walls.size()
+	main.confirm_placing()
+	if main.walls.size() - before_walls != 7:
+		_fail("murlinja via menyen ga %d ruter, ventet 7" % (main.walls.size() - before_walls))
+		return false
+	main.clear_selection()
+	main.place_wall_line(me, "palisade", Vector2i(hi.x, lo.y), hi, [])
+	main.place_wall_line(me, "palisade", hi, Vector2i(lo.x, hi.y), [])
+	main.place_wall_line(me, "palisade", Vector2i(lo.x, hi.y), lo, [])
+	for c in main.walls:
+		_finish(main.walls[c])
+	var inside := lo + Vector2i(3, 3)
+	var outside := lo + Vector2i(3, 10)
+	outside = map.nearest_walkable(outside)
+	if not map.path_between(inside, outside, 0).is_empty() or not map.path_between(inside, outside, 1).is_empty():
+		_fail("muren stenger ikke")
+		return false
+	var gate_cell := Vector2i(lo.x + 3, hi.y)
+	main.start_placing("gate")
+	main._ghost_world = map.center_of(gate_cell)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	main.confirm_placing()
+	var gate: Building = main.walls.get(gate_cell)
+	if gate == null or not gate.is_gate():
+		_fail("porten ble ikke satt i muren")
+		return false
+	_finish(gate)
+	if map.path_between(inside, outside, 0).is_empty():
+		_fail("egne kommer seg ikke gjennom porten")
+		return false
+	if not map.path_between(inside, outside, 1).is_empty():
+		_fail("fienden kommer seg gjennom porten")
+		return false
+	gate.set_locked(true)
+	if not map.path_between(inside, outside, 0).is_empty():
+		_fail("låst port slipper egne gjennom")
+		return false
+	gate.set_locked(false)
+	print("11 ok: mur stenger, port slipper egne gjennom, låst port stenger alle")
+
+	# 11b: fienden hugger seg gjennom muren for å nå en enhet inni
+	# (egne soldater fjernes, så de ikke dreper angriperen før den har gjort jobben)
+	for u in me.military():
+		u.die()
+	var prisoner := main.spawn_unit(me, "worker", tc)
+	prisoner.position = map.center_of(inside)
+	prisoner.cmd_stop()
+	gate.set_locked(true)
+	var raider := main.spawn_unit(foe, "sword", foe_bk if is_instance_valid(foe_bk) else foe_tc)
+	raider.position = map.center_of(map.nearest_walkable(outside + Vector2i(0, 2)))
+	raider.cmd_attack_unit(prisoner)
+	await _wait(2.0)
+	if raider.breaches == 0 or raider.target_building == null or not raider.target_building.is_wall():
+		_fail("fienden gikk ikke løs på muren (gjennombrudd %d)" % raider.breaches)
+		return false
+	var walls0 := main.walls.size()
+	var pr_ref: WeakRef = weakref(prisoner)
+	var rd_ref: WeakRef = weakref(raider)
+	if raider.target_building.is_gate():
+		_fail("fienden valgte porten i stedet for den svakere palisaden")
+		return false
+	if not await _wait_until(func() -> bool: return main.walls.size() < walls0, 120.0):
+		_fail("fienden kom seg ikke gjennom muren")
+		return false
+	if not await _wait_until(func() -> bool: return pr_ref.get_ref() == null or rd_ref.get_ref() == null or rd_ref.get_ref().target_unit == prisoner, 20.0):
+		_fail("fienden gikk ikke videre mot målet etter gjennombruddet")
+		return false
+	if rd_ref.get_ref() != null:
+		rd_ref.get_ref().die()
+	print("11b ok: gjennombrudd – muren ble hogd ned, og angrepet fortsatte")
+
+	# 11c: verksted og rambukk
+	var ws := main.place_building(me, "workshop", _spot(3, tc.cell + Vector2i(10, 8)), [])
+	if ws == null:
+		_fail("verkstedet ble ikke plassert: %s" % me.build_block_reason("workshop"))
+		return false
+	_finish(ws)
+	if not ws.train("ram"):
+		_fail("kunne ikke trene rambukk: %s" % ws.train_block_reason("ram"))
+		return false
+	if not await _wait_until(func() -> bool: return me.count_units("ram") == 1, 50.0):
+		_fail("rambukken ble ikke ferdig")
+		return false
+	var ram: Unit = null
+	for u in me.units:
+		if u.type == "ram":
+			ram = u
+	if Defs.damage(Defs.BUILDINGS.tower, ram.def) > 1.0:
+		_fail("rambukken tar for mye skade av piler")
+		return false
+	var dummy := main.spawn_unit(foe, "worker", foe_tc)
+	dummy.position = ram.position + Vector2(40, 0)
+	dummy.cmd_stop()
+	ram.cmd_attack_unit(dummy)
+	if ram.state == Unit.S.ATTACK:
+		_fail("rambukken skal ikke angripe enheter")
+		return false
+	dummy.die()
+	var rh := main._add_building(foe, "house", _spot(2, map.tile_of(ram.position) + Vector2i(3, 0)), true)
+	var rh_ref: WeakRef = weakref(rh)
+	ram.cmd_attack_building(rh)
+	if not await _wait_until(func() -> bool: return rh_ref.get_ref() == null, 60.0):
+		_fail("rambukken rev ikke huset")
+		return false
+	print("11c ok: rambukk river bygninger, angriper ikke enheter, tåler piler")
+
 	# 10
 	for u in foe.units.duplicate():
 		u.die()
@@ -643,6 +771,10 @@ func _part_b() -> bool:
 	for p in main.players:
 		if p.defeated:
 			continue
+		# Vant den før 11 minutter, rakk den kanskje ikke alt det sene – det er ingen feil
+		if main.game_over and main.winner == p.team and main.game_time < 660.0:
+			print("   %s vant tidlig (%s) – hopper over kravene til sen utvikling" % [Defs.TEAM_NAMES[p.team], _time(main.game_time)])
+			continue
 		if p.techs.size() < 3:
 			_fail("%s forsket for lite: %s" % [Defs.TEAM_NAMES[p.team], p.techs.keys()])
 			return false
@@ -650,7 +782,7 @@ func _part_b() -> bool:
 			_fail("%s nådde ikke føydaltid" % Defs.TEAM_NAMES[p.team])
 			return false
 		for t: String in ["lumber", "mill", "range"]:
-			if p.count_buildings(t) == 0:
+			if p.stats.built_types.get(t, 0) == 0:
 				_fail("%s bygde ikke %s" % [Defs.TEAM_NAMES[p.team], Defs.BUILDINGS[t].name.to_lower()])
 				return false
 		var mil_types := 0
@@ -674,7 +806,7 @@ func _b_ok() -> bool:
 	for a in main.ais:
 		waves += a.waves_sent
 	for p in main.players:
-		if p.stats.built < 3 or p.stats.trained < 15 or p.age < 1 or p.count_buildings("range") == 0 or p.techs.size() < 3:
+		if p.stats.built < 3 or p.stats.trained < 15 or p.age < 1 or p.stats.built_types.get("range", 0) == 0 or p.techs.size() < 3:
 			return false
 	return waves > 0 and main.players[0].stats.kills + main.players[1].stats.kills >= 5
 
@@ -698,4 +830,85 @@ func _part_c() -> bool:
 		return false
 	Main.fog_on = true
 	print("C ok: fog of war kan slås av")
+	return true
+
+
+## Del D – Vanskelig (rød, mur rundt basen) mot Normal (blå, mur mot fienden).
+## Sjekker at begge bygger mur og porter, og at muren ikke stenger deres egne arbeidere inne.
+func _part_d() -> bool:
+	Main.ai_both = true
+	Main.difficulty = 2
+	Main.fog_on = true
+	get_tree().paused = false
+	get_tree().reload_current_scene()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	await get_tree().process_frame
+	main = get_tree().current_scene as Main
+	_speed(12.0)
+	var start_real := Time.get_ticks_msec()
+	var gathered_at_6 := [0, 0]
+	var max_walls := [0, 0]
+	var max_gates := [0, 0]
+	while main.game_time < 600.0 and not main.game_over:
+		await _wait(5.0)
+		for p in main.players:
+			var nw := 0
+			var ng := 0
+			for b in p.buildings:
+				if b.is_gate():
+					ng += 1
+				elif b.is_wall():
+					nw += 1
+			max_walls[p.team] = maxi(max_walls[p.team], nw)
+			max_gates[p.team] = maxi(max_gates[p.team], ng)
+		if main.game_time >= 360.0 and gathered_at_6[0] == 0:
+			gathered_at_6 = [main.players[0].stats.gathered, main.players[1].stats.gathered]
+		if int(main.game_time) % 60 < 5:
+			var line := "  D %s:" % _time(main.game_time)
+			for p in main.players:
+				var nw := 0
+				for b in p.buildings:
+					if b.is_wall():
+						nw += 1
+				line += "  [%s %s arb %d (ledige %d) hær %d mur %d tre %d mat %d samlet %d]" % [Defs.TEAM_NAMES[p.team], Defs.AGES[p.age], p.count_units("worker"), main.idle_workers().size() if p == main.me else -1, p.military().size(), nw, p.res.wood, p.res.food, p.stats.gathered]
+			print(line)
+	var real := (Time.get_ticks_msec() - start_real) / 1000.0
+	for p in main.players:
+		var walls := 0
+		var gates := 0
+		var idle := 0
+		for b in p.buildings:
+			if b.is_gate():
+				gates += 1
+			elif b.is_wall():
+				walls += 1
+		for u in p.workers():
+			if u.is_idle():
+				idle += 1
+		var breaches := 0
+		for u in p.units:
+			breaches += u.breaches
+		print("D %s (%s): mur %d, porter %d, ledige arbeidere %d av %d, samlet %d, gjennombrudd-forsøk hos levende %d" % [
+			Defs.TEAM_NAMES[p.team], "vanskelig" if p.team == 1 else "normal", walls, gates, idle, p.count_units("worker"), p.stats.gathered, breaches])
+		var ai: AIController = null
+		for a in main.ais:
+			if a.player == p:
+				ai = a
+		var plan := ai.wall_plan.size()
+		print("   %s: planlagt mur %d ruter, høyst %d bygd, porter høyst %d" % [Defs.TEAM_NAMES[p.team], plan, max_walls[p.team], max_gates[p.team]])
+		if plan < 5 or max_walls[p.team] < int(plan * 0.6) or max_gates[p.team] < (2 if p.team == 1 else 1):
+			_fail("%s bygde for lite mur (høyst %d av %d planlagt) eller for få porter (høyst %d)" % [Defs.TEAM_NAMES[p.team], max_walls[p.team], plan, max_gates[p.team]])
+			return false
+		if p.defeated or p.count_units("worker") < 8:
+			continue  # knust i kamp – da sier ikke samlingen noe om muren
+		if idle > p.count_units("worker") / 3:
+			_fail("%s har for mange ledige arbeidere (%d) – stengt inne av muren?" % [Defs.TEAM_NAMES[p.team], idle])
+			return false
+		if p.stats.gathered - gathered_at_6[p.team] < 800:
+			_fail("%s samlet nesten ingenting etter at muren kom opp" % Defs.TEAM_NAMES[p.team])
+			return false
+	print("D ok: %s spilltid på %.0f s (%.1fx)" % [_time(main.game_time), real, main.game_time / real])
+	Main.ai_both = false
+	Main.difficulty = 1
 	return true

@@ -44,6 +44,8 @@ var selected_res := Vector2i(-1, -1)
 var build_menu := false
 var build_page := 0  # 0 = økonomi, 1 = militær
 var placing := ""  # bygningstype som plasseres, eller ""
+var wall_start := Vector2i(-1, -1)  # mur: første trykk
+var wall_end := Vector2i(-1, -1)  # mur: andre trykk
 var place_cell := Vector2i.ZERO
 
 var _buckets := {}
@@ -125,6 +127,8 @@ func _ready() -> void:
 
 func _add_building(p: Player, type: String, c: Vector2i, built: bool) -> Building:
 	var b := Building.new()
+	if Defs.BUILDINGS[type].get("wall", false):
+		walls[c] = b
 	b.setup(self, p, type, c, built)
 	units_root.add_child(b)
 	p.buildings.append(b)
@@ -135,7 +139,7 @@ func _add_building(p: Player, type: String, c: Vector2i, built: bool) -> Buildin
 	for q in players:
 		for u in q.units:
 			if b.has_cell(u.cell()):
-				u.position = map.center_of(map.nearest_walkable(u.cell()))
+				u.position = map.center_of(map.nearest_walkable(u.cell(), u.player.team))
 			u.repath_if_blocked(wr)
 	return b
 
@@ -245,15 +249,37 @@ func on_unit_died(u: Unit) -> void:
 	_marks.append([u.position, 0.0, 6.0])
 
 
+## Mur per rute, for raskt oppslag (tegning, port, gjennombrudd)
+var walls := {}
+var _wall_msg_t := -100.0
+
+
+func redraw_walls_around(c: Vector2i) -> void:
+	for y in range(-1, 2):
+		for x in range(-1, 2):
+			var w = walls.get(c + Vector2i(x, y))
+			if w != null and is_instance_valid(w):
+				w.queue_redraw()
+
+
 func on_building_died(b: Building) -> void:
 	b.player.buildings.erase(b)
+	if b.is_wall() and walls.get(b.cell) == b:
+		walls.erase(b.cell)
 	if _last_tap_building == b:
 		_last_tap_building = null
 	if selected_building == b:
 		selected_building = null
+	if b.silent:
+		return
 	_marks.append([b.center(), 0.0, b.size * 14.0])
 	if b.player == me and not me.is_ai:
-		hud.message("%s ble ødelagt!" % b.display_name())
+		if b.is_wall():
+			if _clock - _wall_msg_t > 10.0:
+				_wall_msg_t = _clock
+				hud.message("Muren er brutt!")
+		else:
+			hud.message("%s ble ødelagt!" % b.display_name())
 
 
 func on_damaged(target: Node2D, from: Node2D) -> void:
@@ -315,13 +341,17 @@ func nearest_enemy_unit(pos: Vector2, radius: float, team: int) -> Unit:
 	return best
 
 
-func nearest_enemy_building(pos: Vector2, radius: float, team: int) -> Building:
+## Nærmeste fiendebygning. Mur og porter tas bare med når include_walls er satt (rambukker);
+## ellers angripes mur bare når den stenger veien (gjennombrudd) eller du ber om det.
+func nearest_enemy_building(pos: Vector2, radius: float, team: int, include_walls := false) -> Building:
 	var best: Building = null
 	var best_d := radius
 	for p in players:
 		if p.team == team:
 			continue
 		for b in p.buildings:
+			if b.is_wall() and not include_walls:
+				continue
 			var d := b.distance_to(pos)
 			if d < best_d:
 				best_d = d
@@ -365,6 +395,7 @@ func _physics_process(_delta: float) -> void:
 ## Skyv enheter som står oppå hverandre litt fra hverandre. Bruker et fint rutenett
 ## (16 px), så hver enhet bare sammenlignes med de få som står helt inntil.
 func _separate() -> void:
+	var team_grids := map.grids
 	_sep_grid.clear()
 	for p in players:
 		for u in p.units:
@@ -399,7 +430,8 @@ func _separate() -> void:
 				if a.state == Unit.S.GATHER or a.state == Unit.S.BUILD:
 					push *= 0.3
 				var np := a.position + push.limit_length(3.0)
-				if map.is_walkable(map.tile_of(np)):
+				var nc := Vector2i(floori(np.x / GameMap.TILE), floori(np.y / GameMap.TILE))
+				if nc.x >= 0 and nc.y >= 0 and nc.x < GameMap.W and nc.y < GameMap.H and not team_grids[a.player.team].is_point_solid(nc):
 					a.position = np
 
 
@@ -586,6 +618,8 @@ func start_placing(type: String) -> void:
 	placing = type
 	build_menu = false
 	_ghost_world = Vector2.INF
+	wall_start = Vector2i(-1, -1)
+	wall_end = Vector2i(-1, -1)
 	place_cell = _ghost_cell()
 
 
@@ -593,8 +627,112 @@ func cancel_placing() -> void:
 	placing = ""
 
 
+func is_placing_wall() -> bool:
+	return placing != "" and Defs.BUILDINGS[placing].get("wall", false) and not Defs.BUILDINGS[placing].get("gate", false)
+
+
+func is_placing_gate() -> bool:
+	return placing != "" and Defs.BUILDINGS[placing].get("gate", false)
+
+
+func restart_wall() -> void:
+	wall_start = Vector2i(-1, -1)
+	wall_end = Vector2i(-1, -1)
+
+
+## Rutene i murlinja som vises nå: fra startpunktet til sluttpunktet (eller midten av skjermen
+## før sluttpunktet er valgt). Hver er [rute, kan bygges]. Egen mur som alt står der, hoppes over.
+func wall_preview() -> Array:
+	if wall_start.x < 0:
+		return [[map.tile_of(cam.position), map.can_place(map.tile_of(cam.position), 1)]]
+	var end := wall_end if wall_end.x >= 0 else map.tile_of(cam.position)
+	var out: Array = []
+	for c in line_cells(wall_start, end):
+		if walls.has(c) and walls[c].player == me:
+			continue
+		out.append([c, map.can_place(c, 1)])
+	return out
+
+
+## Rette linje mellom to ruter (Bresenham), høyst WALL_MAX ruter
+func line_cells(a: Vector2i, b: Vector2i) -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	var d := Vector2i(absi(b.x - a.x), -absi(b.y - a.y))
+	var st := Vector2i(1 if a.x < b.x else -1, 1 if a.y < b.y else -1)
+	var err := d.x + d.y
+	var c := a
+	while out.size() < Defs.WALL_MAX:
+		out.append(c)
+		if c == b:
+			break
+		var e2 := 2 * err
+		if e2 >= d.y:
+			err += d.y
+			c.x += st.x
+		if e2 <= d.x:
+			err += d.x
+			c.y += st.y
+	return out
+
+
+## Legg en murlinje: én byggeplass per ledig rute. Gir rutene som ble plassert.
+func place_wall_line(p: Player, type: String, a: Vector2i, b: Vector2i, builders: Array) -> Array[Building]:
+	var placed: Array[Building] = []
+	for c in line_cells(a, b):
+		if walls.has(c) and walls[c].player == p:
+			continue
+		var w := place_building(p, type, c, [])
+		if w != null:
+			placed.append(w)
+	if not placed.is_empty():
+		for u in builders:
+			if u is Worker and is_instance_valid(u) and not u.dead:
+				# Hver arbeider begynner på byggeplassen nærmest seg, og fortsetter langs muren
+				var best: Building = placed[0]
+				for w in placed:
+					if w.center().distance_squared_to(u.position) < best.center().distance_squared_to(u.position):
+						best = w
+				u.cmd_build(best)
+	return placed
+
+
+## Port: settes i egen mur (den gamle murbiten fjernes) eller på en ledig rute
+func place_gate(p: Player, c: Vector2i, builders: Array) -> Building:
+	var old = walls.get(c)
+	if old != null and is_instance_valid(old) and old.player == p and not old.is_gate():
+		if not p.can_afford(Defs.BUILDINGS.gate.cost):
+			return null
+		old.silent = true
+		old.die()
+	return place_building(p, "gate", c, builders)
+
+
 func confirm_placing() -> void:
 	if placing == "":
+		return
+	if is_placing_wall():
+		if wall_start.x < 0:
+			return
+		var end := wall_end if wall_end.x >= 0 else map.tile_of(cam.position)
+		var n := 0
+		for item in wall_preview():
+			if item[1]:
+				n += 1
+		if not me.can_afford(_times(Defs.BUILDINGS[placing].cost, n)):
+			hud.message("Ikke nok ressurser til %d ruter" % n)
+			return
+		var placed := place_wall_line(me, placing, wall_start, end, selected_workers())
+		if placed.is_empty():
+			hud.message("Kan ikke bygge mur her")
+			return
+		placing = ""
+		return
+	if is_placing_gate():
+		var g := place_gate(me, place_cell, selected_workers())
+		if g == null:
+			hud.message("Porten må stå på en ledig rute eller i din egen mur")
+			return
+		placing = ""
 		return
 	var b := place_building(me, placing, place_cell, selected_workers())
 	if b == null:
@@ -608,6 +746,19 @@ func confirm_placing() -> void:
 ## hopper den til nærmeste ledige plass (med én rute luft rundt), så den sjelden står rødt.
 func _ghost_cell() -> Vector2i:
 	var size: int = Defs.BUILDINGS[placing].size
+	if is_placing_gate():
+		var gw := _ghost_world if _ghost_world != Vector2.INF else cam.position
+		var gc := map.tile_of(gw)
+		# Porten hopper til nærmeste egne murbit hvis den står like ved
+		if walls.has(gc) and walls[gc].player == me:
+			return gc
+		for rr in range(1, 3):
+			for y in range(-rr, rr + 1):
+				for x in range(-rr, rr + 1):
+					var c := gc + Vector2i(x, y)
+					if walls.has(c) and walls[c].player == me and not walls[c].is_gate():
+						return c
+		return gc
 	var w := _ghost_world if _ghost_world != Vector2.INF else cam.position
 	var base := map.tile_of(w - Vector2(size, size) * GameMap.TILE * 0.5 + Vector2(GameMap.TILE, GameMap.TILE) * 0.5)
 	if map.can_place(base, size):
@@ -636,6 +787,12 @@ func _ghost_cell() -> Vector2i:
 func tap_world(world: Vector2) -> void:
 	hud.dismiss_hint()
 	if placing != "":
+		if is_placing_wall():
+			if wall_start.x < 0:
+				wall_start = map.tile_of(world)
+			else:
+				wall_end = map.tile_of(world)
+			return
 		_ghost_world = world
 		return
 	var u := unit_at(world)
@@ -917,7 +1074,21 @@ func _draw_overlay() -> void:
 		selected_res = Vector2i(-1, -1)
 	if selected_enemy != null:
 		overlay.draw_arc(selected_enemy.position + Vector2(0, 7), 12.0, 0.0, TAU, 24, Color(1, 0.3, 0.3), 2.0)
-	if placing != "":
+	if is_placing_wall():
+		for item in wall_preview():
+			var rr := Rect2(Vector2(item[0] * GameMap.TILE), Vector2(GameMap.TILE, GameMap.TILE))
+			var cc := Color(0.3, 1.0, 0.3) if item[1] else Color(1.0, 0.25, 0.2)
+			overlay.draw_rect(rr, Color(cc, 0.35))
+			overlay.draw_rect(rr, cc, false, 2.0)
+		if wall_start.x >= 0:
+			overlay.draw_circle(map.center_of(wall_start), 6.0, Color(1, 1, 1))
+	elif is_placing_gate():
+		var ok: bool = map.can_place(place_cell, 1) or (walls.has(place_cell) and walls[place_cell].player == me and not walls[place_cell].is_gate())
+		var rr := Rect2(Vector2(place_cell * GameMap.TILE), Vector2(GameMap.TILE, GameMap.TILE))
+		var cc := Color(0.3, 1.0, 0.3) if ok else Color(1.0, 0.25, 0.2)
+		overlay.draw_rect(rr, Color(cc, 0.35))
+		overlay.draw_rect(rr, cc, false, 3.0)
+	elif placing != "":
 		var size: int = Defs.BUILDINGS[placing].size
 		var ok := map.can_place(place_cell, size)
 		var r := Rect2(Vector2(place_cell * GameMap.TILE), Vector2(size, size) * GameMap.TILE)
@@ -933,3 +1104,10 @@ func _draw_overlay() -> void:
 		var r := Rect2(_to_world(_box_a), Vector2.ZERO).expand(_to_world(_box_b))
 		overlay.draw_rect(r, Color(0.4, 1.0, 0.4, 0.15))
 		overlay.draw_rect(r, Color(0.4, 1.0, 0.4, 0.9), false, 2.0 / cam.zoom.x)
+
+
+func _times(cost: Dictionary, n: int) -> Dictionary:
+	var out := {}
+	for k: String in cost:
+		out[k] = cost[k] * n
+	return out
