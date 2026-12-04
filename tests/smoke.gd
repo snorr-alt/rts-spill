@@ -41,6 +41,8 @@ func _ready() -> void:
 	Main.seed_override = int(Time.get_unix_time_from_system()) % 100000
 	print("Frø: ", Main.seed_override)
 	_speed(SPEED)
+	# Vakt: stopper testen med en feilmelding hvis den henger (f.eks. etter en skriptfeil)
+	get_tree().create_timer(480.0, true, false, true).timeout.connect(func() -> void: _fail("testen brukte over 8 minutter og ble stoppet"))
 	_run()
 
 
@@ -551,6 +553,11 @@ func _part_a() -> bool:
 	print("7c ok: borgen skyter (%d piler), folketall %d" % [main.arrows_fired - arrows_before, cap_with])
 
 	# 8
+	# Soldatene kan ha falt i borgtesten (ridderen rekker iblant et slag); lag nye i så fall
+	if not is_instance_valid(sword) or sword.dead:
+		sword = main.spawn_unit(me, "sword", bk)
+	if not is_instance_valid(archer) or archer.dead:
+		archer = main.spawn_unit(me, "archer", rg)
 	sword.position = archer.position + Vector2(0, 12)
 	sword.cmd_stop()
 	var hspot := _spot(2, map.tile_of(sword.position) + Vector2i(0, 4))
